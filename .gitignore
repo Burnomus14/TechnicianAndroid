@@ -1,0 +1,13 @@
+# Android/Gradle generated files
+.gradle/
+**/build/
+local.properties
+
+# Android Studio machine-specific files
+.idea/
+*.iml
+
+# Signing files and secrets
+*.jks
+*.keystore
+secrets.properties
