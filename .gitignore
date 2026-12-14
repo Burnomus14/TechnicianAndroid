@@ -1,5 +1,8 @@
 # Android/Gradle generated files
 .gradle/
+.gradle-user/
+.tmp-gradle/
+.android-test/
 **/build/
 local.properties
 
@@ -11,3 +14,4 @@ local.properties
 *.jks
 *.keystore
 secrets.properties
+github.properties
