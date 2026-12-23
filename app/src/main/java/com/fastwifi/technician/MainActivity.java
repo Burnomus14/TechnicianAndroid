@@ -18,6 +18,7 @@ import android.database.Cursor;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -49,6 +50,9 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.button.MaterialButton;
@@ -143,6 +147,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         createNotificationChannel();
         bindViews();
+        applyHeaderInsets();
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
@@ -165,6 +170,19 @@ public class MainActivity extends AppCompatActivity {
         refreshQueueSummary();
         applyAppearance(appearance);
         fetchGoogleSheetData();
+    }
+
+    private void applyHeaderInsets() {
+        View header = findViewById(R.id.headerContent);
+        if (header == null) return;
+        int baseTopPadding = header.getPaddingTop();
+        ViewCompat.setOnApplyWindowInsetsListener(header, (view, insets) -> {
+            int statusBarInset = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            view.setPadding(view.getPaddingLeft(), baseTopPadding + statusBarInset,
+                    view.getPaddingRight(), view.getPaddingBottom());
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(header);
     }
 
     private void createNotificationChannel() {
@@ -292,7 +310,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (view instanceof Button) {
             ((Button) view).setTextColor(getColor(R.color.oneui_accent));
         } else if (view instanceof TextView) {
-            ((TextView) view).setTextColor(foreground);
+            ((TextView) view).setTextColor(view.getId() == android.R.id.message ? secondary : foreground);
         }
         if (view instanceof ListView) view.setBackgroundColor(surface);
         if (view instanceof ViewGroup) {
@@ -542,15 +560,19 @@ public class MainActivity extends AppCompatActivity {
         TextView updateSummary = findViewById(R.id.settingsUpdateSummary);
         SharedPreferences prefs = getPreferences(0);
         boolean alerts = prefs.getBoolean("auto_update_alerts", true);
-        long lastChecked = prefs.getLong("last_update_check_time", 0);
-        String lastCheckedText = lastChecked == 0
-                ? "Never"
-                : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(lastChecked));
+        String lastCheckedText = lastUpdateCheckText(prefs);
         String label = appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1);
         appearanceButton.setText(label);
         alertButton.setText("Update alerts: " + (alerts ? "On" : "Off"));
         updateSummary.setText("Installed version: " + displayVersion(BuildConfig.VERSION_NAME) +
                 "\nUpdate alerts: " + (alerts ? "On" : "Off") + "\nLast checked: " + lastCheckedText);
+    }
+
+    private String lastUpdateCheckText(SharedPreferences prefs) {
+        long checkedAt = prefs.getLong("last_update_check_time", 0);
+        return checkedAt == 0
+                ? "Never"
+                : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(checkedAt));
     }
 
     private void toggleUpdateAlerts() {
@@ -1294,7 +1316,14 @@ public class MainActivity extends AppCompatActivity {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 TextView item = (TextView) super.getView(position, convertView, parent);
                 item.setTextColor(dialogForegroundColor());
-                item.setPadding(dp(14), 0, dp(40), 0);
+                item.setPadding(dp(14), 0, dp(12), 0);
+                item.setCompoundDrawablePadding(dp(8));
+                Drawable arrow = getDrawable(R.drawable.ic_spinner_dropdown);
+                if (arrow != null) {
+                    arrow = DrawableCompat.wrap(arrow).mutate();
+                    DrawableCompat.setTint(arrow, dialogForegroundColor());
+                    item.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, arrow, null);
+                }
                 return item;
             }
 
@@ -1313,13 +1342,41 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void styleSpinnerPopups() {
+        Spinner[] spinners = {stationSpinner, plotSpinner, technicianSpinner};
         GradientDrawable popup = new GradientDrawable();
-        popup.setColor(dialogSurfaceColor());
+        popup.setColor(spinnerSurfaceColor());
         popup.setCornerRadius(dp(16));
-        popup.setStroke(dp(1), dialogBorderColor());
-        stationSpinner.setPopupBackgroundDrawable(popup);
-        plotSpinner.setPopupBackgroundDrawable(popup.getConstantState().newDrawable().mutate());
-        technicianSpinner.setPopupBackgroundDrawable(popup.getConstantState().newDrawable().mutate());
+        popup.setStroke(dp(1), spinnerBorderColor());
+        for (Spinner spinner : spinners) {
+            spinner.setBackground(createSpinnerSurface());
+            spinner.setPopupBackgroundDrawable(popup.getConstantState().newDrawable().mutate());
+            if (spinner.getAdapter() instanceof ArrayAdapter<?>) {
+                ((ArrayAdapter<?>) spinner.getAdapter()).notifyDataSetChanged();
+            }
+            spinner.requestLayout();
+            spinner.invalidate();
+        }
+    }
+
+    private Drawable createSpinnerSurface() {
+        GradientDrawable surface = new GradientDrawable();
+        surface.setColor(spinnerSurfaceColor());
+        surface.setCornerRadius(dp(16));
+        surface.setStroke(dp(1), spinnerBorderColor());
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(16));
+        return new RippleDrawable(ColorStateList.valueOf(Color.argb(36, 0, 122, 255)), surface, mask);
+    }
+
+    private int spinnerSurfaceColor() {
+        if ("light".equals(appearance)) return Color.WHITE;
+        return "amoled".equals(appearance) ? Color.rgb(24, 24, 24) : Color.rgb(30, 30, 30);
+    }
+
+    private int spinnerBorderColor() {
+        if ("light".equals(appearance)) return Color.rgb(229, 230, 234);
+        return "amoled".equals(appearance) ? Color.rgb(38, 38, 38) : Color.rgb(46, 46, 46);
     }
 
     private void checkForUpdate() {
@@ -1353,12 +1410,14 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     int comparison = UpdateChecker.compareVersions(release.tagName, current);
+                    String checkedAt = lastUpdateCheckText(getPreferences(0));
                     if (comparison <= 0) {
                         String installed = displayVersion(current);
                         setStatus("Up to date (" + installed + ")", false);
                         showOneUiBottomSheet("You're Up to Date",
                                 "Up to date (" + installed + ")\n\nInstalled version: " + installed +
-                                        "\nLatest release: " + displayVersion(release.tagName));
+                                        "\nLatest release: " + displayVersion(release.tagName) +
+                                        "\nLast checked: " + checkedAt);
                     } else {
                         String latest = displayVersion(release.tagName);
                         boolean hasApk = release.apkDownloadUrl != null;
@@ -1366,7 +1425,8 @@ public class MainActivity extends AppCompatActivity {
                         AlertDialog dialog = new AlertDialog.Builder(this)
                                 .setTitle("Update Available")
                                 .setMessage("Installed: " + displayVersion(current) +
-                                        "\nLatest: " + latest + "\n\n" + releaseNotes +
+                                        "\nLatest: " + latest + "\nLast checked: " + checkedAt +
+                                        "\n\n" + releaseNotes +
                                         (hasApk ? "" : "\n\nNo APK is attached. Continue to the release page to download available files."))
                                 .setNegativeButton("Later", null)
                                 .setNeutralButton("Release Page", (d, w) -> openReleasePage(release.htmlUrl))
@@ -1389,7 +1449,9 @@ public class MainActivity extends AppCompatActivity {
 
     private String displayVersion(String version) {
         String normalized = version == null ? "" : version.trim();
-        if (normalized.startsWith("v") || normalized.startsWith("V")) normalized = normalized.substring(1);
+        while (normalized.startsWith("v") || normalized.startsWith("V")) {
+            normalized = normalized.substring(1);
+        }
         return "v" + normalized;
     }
 
@@ -1435,16 +1497,16 @@ public class MainActivity extends AppCompatActivity {
             DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             if (manager == null) throw new IllegalStateException("Android DownloadManager is unavailable.");
             DownloadManager.Request request = new DownloadManager.Request(uri)
-                    .setTitle("FastWiFi Update v" + version)
+                    .setTitle("FastWiFi Update " + displayVersion(version))
                     .setDescription("Downloading FastWiFi Technician update")
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
                             "fastwifi-update-" + version.replaceAll("[^A-Za-z0-9._-]", "_") + ".apk");
             updateDownloadId = manager.enqueue(request);
-            setStatus("Downloading v" + version + "…", false);
+            setStatus("Downloading " + displayVersion(version) + "…", false);
             showOneUiBottomSheet("Downloading Update",
-                    "Android DownloadManager is downloading v" + version +
+                    "Android DownloadManager is downloading " + displayVersion(version) +
                             ". You’ll receive a system notification when it finishes.");
         } catch (Exception e) {
             setStatus("Download failed: " + messageOf(e), true);
@@ -1491,7 +1553,12 @@ public class MainActivity extends AppCompatActivity {
             if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                 waitingForInstallPermission = true;
                 setStatus("Grant permission to install apps, then return.", false);
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    waitingForInstallPermission = false;
+                    throw e;
+                }
                 return;
             }
             openInstaller(manager, id);
@@ -1743,10 +1810,24 @@ public class MainActivity extends AppCompatActivity {
             if (syncCard != null) syncCard.setCardBackgroundColor(card);
             themeCards(pageRoot, card);
             setTextColors(pageRoot, foreground, secondary);
+            if (messageInput != null) {
+                int hintColor = light ? secondary : Color.rgb(142, 142, 147);
+                ColorStateList hintColors = ColorStateList.valueOf(hintColor);
+                messageInput.setHintTextColor(hintColors);
+                if (messageLayout != null) {
+                    messageLayout.setDefaultHintTextColor(hintColors);
+                    messageLayout.setHintTextColor(hintColors);
+                }
+            }
             saveButton.setTextColor(Color.WHITE);
             getWindow().setStatusBarColor(background);
             getWindow().setNavigationBarColor(background);
             getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        }
+        MaterialCardView logoBadge = findViewById(R.id.companyLogoBadge);
+        if (logoBadge != null) {
+            logoBadge.setCardBackgroundColor(Color.WHITE);
+            logoBadge.setStrokeColor(light ? Color.rgb(229, 230, 234) : Color.rgb(46, 46, 46));
         }
         if (bottomNavigation != null) {
             bottomNavigation.setCardBackgroundColor(card);

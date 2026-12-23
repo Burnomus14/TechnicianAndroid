@@ -21,6 +21,7 @@
             app:titleEnabled="false">
 
             <LinearLayout
+                android:id="@+id/headerContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -38,14 +39,26 @@
                     android:orientation="horizontal"
                     android:layout_marginBottom="12dp">
 
-                    <ImageView
-                        android:id="@+id/companyLogo"
-                        android:layout_width="110dp"
-                        android:layout_height="44dp"
-                        android:adjustViewBounds="true"
-                        android:contentDescription="Fast Wi-Fi logo"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/fastwifi_logo" />
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/companyLogoBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:cardBackgroundColor="@android:color/white"
+                        app:cardCornerRadius="16dp"
+                        app:cardElevation="0dp"
+                        app:strokeColor="@color/oneui_dark_divider"
+                        app:strokeWidth="1dp">
+
+                        <ImageView
+                            android:id="@+id/companyLogo"
+                            android:layout_width="110dp"
+                            android:layout_height="44dp"
+                            android:layout_margin="4dp"
+                            android:adjustViewBounds="true"
+                            android:contentDescription="Fast Wi-Fi logo"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/fastwifi_logo" />
+                    </com.google.android.material.card.MaterialCardView>
 
                     <View
                         android:layout_width="0dp"
@@ -102,7 +115,7 @@
             android:paddingStart="16dp"
             android:paddingTop="8dp"
             android:paddingEnd="16dp"
-            android:paddingBottom="40dp">
+            android:paddingBottom="120dp">
 
             <LinearLayout
                 android:id="@+id/paymentsPageContainer"
@@ -204,8 +217,7 @@
                         android:id="@+id/stationSpinner"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
-                        android:layout_marginBottom="14dp"
-                        android:background="@android:drawable/btn_dropdown" />
+                        android:layout_marginBottom="14dp" />
 
                     <!-- Plot Header & Buttons -->
                     <LinearLayout
@@ -260,8 +272,7 @@
                         android:id="@+id/plotSpinner"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
-                        android:layout_marginBottom="14dp"
-                        android:background="@android:drawable/btn_dropdown" />
+                        android:layout_marginBottom="14dp" />
 
                     <!-- M-Pesa Message Input -->
                     <com.google.android.material.textfield.TextInputLayout
@@ -351,8 +362,7 @@
                         android:id="@+id/technicianSpinner"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
-                        android:layout_marginBottom="16dp"
-                        android:background="@android:drawable/btn_dropdown" />
+                        android:layout_marginBottom="16dp" />
 
                     <!-- Save & Sync & History Buttons -->
                     <com.google.android.material.button.MaterialButton
