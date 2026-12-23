@@ -17,6 +17,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -44,6 +45,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -62,6 +64,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,11 +72,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** One UI 8 / Proactive Suggestions styled FastWiFi Technician Portal: UpdateChecker integration, Bottom Sheet Popups. */
+/** FastWiFi Technician Portal: Full One UI 10 Redesign (Payments, Date-Grouped History, Real M-Pesa Code, All Dialogs & Themes). */
 public class MainActivity extends AppCompatActivity {
     private static final String SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1KnRLo5V8cBVA1OWvtQKiLzXdVY0Kr8I_MgTRT1XKZW8/export?format=csv&gid=473052998";
     private static final String API_URL = "https://script.google.com/macros/s/AKfycbwk9UyXeKJLK48pNMcuyHYT_lsTzfq9xuuDXIXO_YUD-XUv1bqS8ZLZy_Uu03tD80E/exec";
@@ -104,6 +110,14 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton saveButton;
     private MaterialButton syncButton;
     private LinearLayout pageRoot;
+    private LinearLayout paymentsPageContainer;
+    private LinearLayout historyPageContainer;
+    private LinearLayout settingsPageContainer;
+    private LinearLayout historyListContainer;
+    private TextView navPayments;
+    private TextView navHistory;
+    private TextView navSettings;
+    private MaterialCardView bottomNavigation;
     private String selectedStation = "";
     private String appearance = "light";
     private long updateDownloadId = -1;
@@ -189,6 +203,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void bindViews() {
         pageRoot = findViewById(R.id.pageRoot);
+        paymentsPageContainer = findViewById(R.id.paymentsPageContainer);
+        historyPageContainer = findViewById(R.id.historyPageContainer);
+        settingsPageContainer = findViewById(R.id.settingsPageContainer);
+        historyListContainer = findViewById(R.id.historyListContainer);
+        navPayments = findViewById(R.id.navPayments);
+        navHistory = findViewById(R.id.navHistory);
+        navSettings = findViewById(R.id.navSettings);
+        bottomNavigation = findViewById(R.id.bottomNavigation);
         messageInput = findViewById(R.id.messageInput);
         messageLayout = findViewById(R.id.messageInputLayout);
         stationSpinner = findViewById(R.id.stationSpinner);
@@ -201,13 +223,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void installListeners() {
-        findViewById(R.id.settingsButton).setOnClickListener(v -> showSettings());
+        findViewById(R.id.settingsButton).setOnClickListener(v -> showFloatingPage("settings"));
         findViewById(R.id.pasteButton).setOnClickListener(v -> pasteFromClipboard());
         findViewById(R.id.addPlotButton).setOnClickListener(v -> promptNewPlot());
         findViewById(R.id.plotSearchButton).setOnClickListener(v -> promptUniversalPlotSearch());
         findViewById(R.id.addTechnicianButton).setOnClickListener(v -> promptNewTechnician());
         findViewById(R.id.technicianSearchButton).setOnClickListener(v -> promptSearchTechnician());
-        findViewById(R.id.historyButton).setOnClickListener(v -> showRecentHistory());
+        findViewById(R.id.historyButton).setOnClickListener(v -> showFloatingPage("history"));
+        navPayments.setOnClickListener(v -> showFloatingPage("payments"));
+        navHistory.setOnClickListener(v -> showFloatingPage("history"));
+        navSettings.setOnClickListener(v -> showFloatingPage("settings"));
+        findViewById(R.id.settingsAppearanceButton).setOnClickListener(v -> showAppearanceSelector());
+        findViewById(R.id.settingsAlertButton).setOnClickListener(v -> toggleUpdateAlerts());
+        findViewById(R.id.settingsUpdateButton).setOnClickListener(v -> checkForUpdate());
         saveButton.setOnClickListener(v -> saveEntry());
         syncButton.setOnClickListener(v -> syncQueue());
 
@@ -227,7 +255,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             boolean light = "light".equals(appearance);
             boolean amoled = "amoled".equals(appearance);
-            int bg = light ? Color.WHITE : amoled ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+            int bg = light ? Color.WHITE : amoled ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
 
             if (dialog.getWindow() != null) {
                 dialog.getWindow().setBackgroundDrawable(new ColorDrawable(bg));
@@ -250,7 +278,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             boolean light = "light".equals(appearance);
             boolean amoled = "amoled".equals(appearance);
-            int bg = light ? Color.WHITE : amoled ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+            int bg = light ? Color.WHITE : amoled ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
             int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
             int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
 
@@ -362,7 +390,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         boolean light = "light".equals(appearance);
-        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
         int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
@@ -409,19 +437,98 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
-    private void showRecentHistory() {
+    private static String extractMpesaCode(String sms) {
+        if (sms == null || sms.trim().isEmpty()) return "M-Pesa";
+        // Extract real M-Pesa code from the beginning of the SMS (e.g. 10 uppercase alphanumeric characters like QGH2X7K9LP)
+        Matcher m = Pattern.compile("^\\s*([A-Z0-9]{10})\\b|\\b([A-Z0-9]{10})\\b").matcher(sms);
+        if (m.find()) {
+            return m.group(1) != null ? m.group(1) : m.group(2);
+        }
+        return "M-Pesa";
+    }
+
+    private static String extractAmount(String sms) {
+        if (sms == null) return "Ksh 0";
+        Matcher m = Pattern.compile("(?:Ksh|KES)\\s*([0-9,.]+)", Pattern.CASE_INSENSITIVE).matcher(sms);
+        if (m.find()) return "Ksh " + m.group(1);
+        return "Paid";
+    }
+
+    private void showFloatingPage(String page) {
+        boolean payments = "payments".equals(page);
+        boolean history = "history".equals(page);
+        boolean settings = "settings".equals(page);
+
+        paymentsPageContainer.setVisibility(payments ? View.VISIBLE : View.GONE);
+        historyPageContainer.setVisibility(history ? View.VISIBLE : View.GONE);
+        settingsPageContainer.setVisibility(settings ? View.VISIBLE : View.GONE);
+
+        setNavigationSelected(navPayments, payments);
+        setNavigationSelected(navHistory, history);
+        setNavigationSelected(navSettings, settings);
+
+        NestedScrollView scroll = findViewById(R.id.pageScroll);
+        if (scroll != null) scroll.scrollTo(0, 0);
+
+        if (history) populateHistoryPage();
+        if (settings) populateSettingsPage();
+    }
+
+    private void setNavigationSelected(TextView item, boolean selected) {
+        item.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        item.setTextSize(13f);
+        item.setTextColor(selected
+                ? Color.parseColor("#007AFF")
+                : ("light".equals(appearance) ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190)));
+    }
+
+    private void populateSettingsPage() {
+        MaterialButton appearanceButton = findViewById(R.id.settingsAppearanceButton);
+        MaterialButton alertButton = findViewById(R.id.settingsAlertButton);
+        TextView updateSummary = findViewById(R.id.settingsUpdateSummary);
+        SharedPreferences prefs = getPreferences(0);
+        boolean alerts = prefs.getBoolean("auto_update_alerts", true);
+        long lastChecked = prefs.getLong("last_update_check_time", 0);
+        String lastCheckedText = lastChecked == 0
+                ? "Never"
+                : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(lastChecked));
+        String label = appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1);
+        appearanceButton.setText(label);
+        alertButton.setText("Update alerts: " + (alerts ? "On" : "Off"));
+        updateSummary.setText("Update alerts: " + (alerts ? "On" : "Off") + "\nLast checked: " + lastCheckedText);
+    }
+
+    private void toggleUpdateAlerts() {
+        SharedPreferences prefs = getPreferences(0);
+        boolean enabled = prefs.getBoolean("auto_update_alerts", true);
+        prefs.edit().putBoolean("auto_update_alerts", !enabled).apply();
+        populateSettingsPage();
+        showOneUiBottomSheet("Update alerts",
+                "Update notifications are " + (!enabled ? "enabled" : "disabled") + ".");
+    }
+
+    private void populateHistoryPage() {
+        historyListContainer.removeAllViews();
         if (historyEntries.length() == 0 && pendingEntries.length() == 0) {
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("Recent History")
-                    .setMessage("No recent payment entries found yet.")
-                    .setPositiveButton("OK", null)
-                    .create();
-            dialog.setOnShowListener(d -> styleDialog(dialog, true));
-            dialog.show();
+            MaterialCardView empty = new MaterialCardView(this);
+            empty.setRadius(dp(28));
+            empty.setCardElevation(0);
+            empty.setCardBackgroundColor("light".equals(appearance) ? Color.WHITE
+                    : "amoled".equals(appearance) ? Color.rgb(16, 16, 18) : Color.rgb(31, 32, 36));
+
+            TextView text = new TextView(this);
+            text.setText("No payment history yet");
+            text.setTextColor("light".equals(appearance) ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190));
+            text.setTextSize(15f);
+            text.setGravity(Gravity.CENTER);
+            int pad = dp(24);
+            text.setPadding(pad, dp(32), pad, dp(32));
+            empty.addView(text);
+            historyListContainer.addView(empty);
             return;
         }
 
-        List<String> displayList = new ArrayList<>();
+        Map<String, List<JSONObject>> dateMap = new TreeMap<>(Collections.reverseOrder());
         try {
             JSONArray combined = new JSONArray();
             for (int i = 0; i < pendingEntries.length(); i++) combined.put(pendingEntries.getJSONObject(i));
@@ -429,21 +536,200 @@ public class MainActivity extends AppCompatActivity {
 
             for (int i = combined.length() - 1; i >= 0; i--) {
                 JSONObject obj = combined.getJSONObject(i);
-                String time = obj.optString("timestamp", "Recent");
-                String st = obj.optString("station", "");
-                String pl = obj.optString("plot", obj.optString("plotName", ""));
-                String tech = obj.optString("technician", obj.optString("enteredBy", ""));
-                String msg = obj.optString("message", obj.optString("mpesaMessage", ""));
-                displayList.add("[" + time + "]\nStation: " + st + " | Plot: " + pl + "\nTech: " + tech + "\nSMS: " + msg);
+                String ts = obj.optString("timestamp", "");
+                String dateKey = ts.length() >= 10 ? ts.substring(0, 10) : "Recent";
+                List<JSONObject> list = dateMap.get(dateKey);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    dateMap.put(dateKey, list);
+                }
+                list.add(obj);
             }
         } catch (Exception ignored) {}
 
-        CharSequence[] items = displayList.toArray(new CharSequence[0]);
+        boolean light = "light".equals(appearance);
+        int cardColor = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(16, 16, 18) : Color.rgb(31, 32, 36);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+        int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
+
+        for (Map.Entry<String, List<JSONObject>> entry : dateMap.entrySet()) {
+            TextView dateHeading = new TextView(this);
+            dateHeading.setText(entry.getKey());
+            dateHeading.setTextColor(Color.parseColor("#007AFF"));
+            dateHeading.setTypeface(null, Typeface.BOLD);
+            dateHeading.setTextSize(14f);
+            dateHeading.setPadding(dp(8), dp(12), dp(8), dp(6));
+            historyListContainer.addView(dateHeading);
+
+            for (JSONObject obj : entry.getValue()) {
+                MaterialCardView card = new MaterialCardView(this);
+                card.setRadius(dp(24));
+                card.setCardElevation(0);
+                card.setCardBackgroundColor(cardColor);
+                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardParams.setMargins(0, 0, 0, dp(10));
+                card.setLayoutParams(cardParams);
+
+                LinearLayout content = new LinearLayout(this);
+                content.setOrientation(LinearLayout.VERTICAL);
+                content.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+                String station = obj.optString("station", "Station");
+                String plot = obj.optString("plot", obj.optString("plotName", "Plot"));
+                String sms = obj.optString("message", obj.optString("mpesaMessage", ""));
+                String technician = obj.optString("technician", obj.optString("enteredBy", "Technician"));
+                String timestamp = obj.optString("timestamp", "Recent");
+                String code = extractMpesaCode(sms);
+
+                TextView top = new TextView(this);
+                top.setText(station + " • " + plot);
+                top.setTextColor(fg);
+                top.setTypeface(null, Typeface.BOLD);
+                top.setTextSize(15f);
+
+                TextView amount = new TextView(this);
+                amount.setText(extractAmount(sms));
+                amount.setTextColor(Color.parseColor("#007AFF"));
+                amount.setTypeface(null, Typeface.BOLD);
+                amount.setTextSize(19f);
+
+                TextView details = new TextView(this);
+                details.setText("Code: " + code + "\nTechnician: " + technician + "\n" + timestamp);
+                details.setTextColor(secondary);
+                details.setTextSize(12f);
+
+                content.addView(top);
+                content.addView(amount);
+                content.addView(details);
+                card.addView(content);
+                card.setOnClickListener(v -> showOneUiBottomSheet(
+                        "Transaction " + code,
+                        sms.isEmpty() ? "Original M-Pesa SMS unavailable." : sms));
+                historyListContainer.addView(card);
+            }
+        }
+    }
+
+    private void showRecentHistory() {
+        if (historyEntries.length() == 0 && pendingEntries.length() == 0) {
+            showOneUiBottomSheet("Recent History", "No recent payment entries found yet.");
+            return;
+        }
+
+        final List<Object> displayItems = new ArrayList<>();
+        final Map<String, List<JSONObject>> dateMap = new TreeMap<>(Collections.reverseOrder());
+        try {
+            JSONArray combined = new JSONArray();
+            for (int i = 0; i < pendingEntries.length(); i++) combined.put(pendingEntries.getJSONObject(i));
+            for (int i = 0; i < historyEntries.length(); i++) combined.put(historyEntries.getJSONObject(i));
+
+            for (int i = combined.length() - 1; i >= 0; i--) {
+                JSONObject obj = combined.getJSONObject(i);
+                String ts = obj.optString("timestamp", "");
+                String dateKey = ts.length() >= 10 ? ts.substring(0, 10) : "Recent";
+                List<JSONObject> list = dateMap.get(dateKey);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    dateMap.put(dateKey, list);
+                }
+                list.add(obj);
+            }
+
+            for (Map.Entry<String, List<JSONObject>> entry : dateMap.entrySet()) {
+                displayItems.add("📅 " + entry.getKey());
+                for (JSONObject obj : entry.getValue()) {
+                    displayItems.add(obj);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        boolean light = "light".equals(appearance);
+        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+        int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
+
+        ListView listView = new ListView(this);
+        ArrayAdapter<Object> customAdapter = new ArrayAdapter<Object>(this, 0, displayItems) {
+            @Override public int getItemViewType(int position) {
+                return getItem(position) instanceof String ? 0 : 1;
+            }
+            @Override public int getViewTypeCount() {
+                return 2;
+            }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                Object item = getItem(position);
+                if (item instanceof String) {
+                    TextView tv = new TextView(getContext());
+                    tv.setText((String) item);
+                    tv.setPadding(dp(16), dp(12), dp(16), dp(6));
+                    tv.setTextSize(14f);
+                    tv.setTypeface(null, Typeface.BOLD);
+                    tv.setTextColor(Color.parseColor("#007AFF"));
+                    tv.setBackgroundColor(bg);
+                    return tv;
+                }
+
+                View view = convertView;
+                if (view == null || view.getTag() == null) {
+                    view = getLayoutInflater().inflate(R.layout.item_history_card, parent, false);
+                    view.setTag("card");
+                }
+                JSONObject obj = (JSONObject) item;
+                if (obj != null) {
+                    TextView sp = view.findViewById(R.id.historyStationPlot);
+                    TextView amt = view.findViewById(R.id.historyAmount);
+                    TextView code = view.findViewById(R.id.historyCode);
+                    TextView tech = view.findViewById(R.id.historyTech);
+                    TextView time = view.findViewById(R.id.historyTime);
+
+                    String st = obj.optString("station", "Station");
+                    String pl = obj.optString("plot", obj.optString("plotName", "Plot"));
+                    String msg = obj.optString("message", obj.optString("mpesaMessage", ""));
+                    String tname = obj.optString("technician", obj.optString("enteredBy", "Tech"));
+                    String timestamp = obj.optString("timestamp", "Recent");
+
+                    sp.setText(st + " • " + pl);
+                    sp.setTextColor(fg);
+
+                    String amountStr = extractAmount(msg);
+                    amt.setText(amountStr);
+                    amt.setTextColor(Color.parseColor("#007AFF"));
+
+                    String mpesaCode = extractMpesaCode(msg);
+                    code.setText("Code: " + mpesaCode);
+                    code.setTextColor(secondary);
+
+                    tech.setText("Tech: " + tname);
+                    tech.setTextColor(secondary);
+
+                    time.setText(timestamp);
+                    time.setTextColor(secondary);
+                }
+                return view;
+            }
+        };
+
+        listView.setAdapter(customAdapter);
+        listView.setBackgroundColor(bg);
+
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Recent Entries History (" + items.length + ")")
-                .setItems(items, null)
+                .setTitle("Transaction History")
+                .setView(listView)
                 .setPositiveButton("Close", null)
                 .create();
+
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            Object item = customAdapter.getItem(position);
+            if (item instanceof JSONObject) {
+                JSONObject obj = (JSONObject) item;
+                String fullSms = obj.optString("message", obj.optString("mpesaMessage", "No SMS text"));
+                String time = obj.optString("timestamp", "");
+                String mpesaCode = extractMpesaCode(fullSms);
+                showOneUiBottomSheet("SMS Detail (" + mpesaCode + " - " + time + ")", fullSms);
+            }
+        });
+
         dialog.setOnShowListener(d -> styleDialog(dialog, true));
         dialog.show();
     }
@@ -468,7 +754,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         boolean light = "light".equals(appearance);
-        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
         int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
@@ -778,7 +1064,6 @@ public class MainActivity extends AppCompatActivity {
                     setStatus("Successfully synced " + saved + " payment(s) to Google Sheets!", false);
                     fetchGoogleSheetData();
 
-                    // Adopting UpdateChecker & Update handling style using OneUI bottom sheet
                     showOneUiBottomSheet("Google Sheets Sync Success", "✅ Successfully parsed and logged " + saved + " payment(s) directly to your Google Sheet!");
                 });
             } catch (Exception e) {
@@ -937,7 +1222,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void setPlotAdapter(String keepSelected) {
         ArrayList<String> options = new ArrayList<>();
-        options.add(plots.isEmpty() ? "No plots found" : "Select plot / apartment");
+        options.add(plots.isEmpty() ? "Select plot" : "Select plot / apartment");
         options.addAll(plots);
         plotSpinner.setAdapter(spinnerAdapter(options));
         if (!TextUtils.isEmpty(keepSelected)) {
@@ -955,11 +1240,13 @@ public class MainActivity extends AppCompatActivity {
         return adapter;
     }
 
-    // Fully adopting UpdateChecker design pattern from FranklyCreative repository (manual on-demand check)
     private void checkForUpdate() {
         setStatus("Checking GitHub releases…", false);
         worker.execute(() -> {
             UpdateChecker.CheckResult result = UpdateChecker.fetchLatestRelease();
+            SharedPreferences prefs = getPreferences(0);
+            prefs.edit().putLong("last_update_check_time", System.currentTimeMillis()).apply();
+
             runOnUiThread(() -> {
                 if (result.error != null) {
                     setStatus("Update check failed: " + result.error, true);
@@ -976,11 +1263,11 @@ public class MainActivity extends AppCompatActivity {
                     }
                     boolean newer = UpdateChecker.isNewer(current, release.tagName);
                     if (!newer) {
-                        showOneUiBottomSheet("You're Up to Date", "Installed version matches the latest release.\n\nInstalled: " + current + "\nLatest Release: " + release.tagName + "\n\nVisit releases page to view all versions.");
+                        showOneUiBottomSheet("You're Up to Date", "Installed version matches the latest release.\n\nInstalled: v" + current + "\nLatest Release: " + release.tagName);
                     } else {
                         AlertDialog dialog = new AlertDialog.Builder(this)
                                 .setTitle("Update Available (" + release.tagName + ")")
-                                .setMessage("Version " + release.tagName + " is available.\n\nCurrent: " + current + "\nLatest: " + release.tagName + "\n\n" + release.notes)
+                                .setMessage("Version " + release.tagName + " is available.\n\nCurrent: v" + current + "\nLatest: " + release.tagName + "\n\n" + release.notes)
                                 .setNegativeButton("Later", null)
                                 .setNeutralButton("Release Page", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))))
                                 .setPositiveButton("Download", (d, w) -> downloadUpdate(release.apkDownloadUrl, release.tagName))
@@ -993,19 +1280,6 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         });
-    }
-
-    private JSONObject findApk(JSONArray assets) {
-        if (assets == null) return null;
-        JSONObject first = null;
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject asset = assets.optJSONObject(i);
-            if (asset == null || !asset.optString("name", "").toLowerCase().endsWith(".apk")) continue;
-            if (first == null) first = asset;
-            String name = asset.optString("name", "").toLowerCase();
-            if (name.contains("universal") || name.contains("app-release")) return asset;
-        }
-        return first;
     }
 
     private void downloadUpdate(String address, String version) {
@@ -1121,14 +1395,6 @@ public class MainActivity extends AppCompatActivity {
         return text.toString();
     }
 
-    private int compareVersions(String first, String second) {
-        return UpdateChecker.compareVersions(first, second);
-    }
-
-    private long parseVersionPart(String value) {
-        try { return Long.parseLong(value); } catch (Exception e) { return 0; }
-    }
-
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
@@ -1152,20 +1418,72 @@ public class MainActivity extends AppCompatActivity {
     private void setStatus(String text, boolean error) {
         if (messageStatus != null) {
             messageStatus.setText(text);
-            messageStatus.setTextColor(error ? Color.rgb(186, 44, 44) : Color.rgb(55, 104, 71));
+            messageStatus.setTextColor(error ? Color.rgb(255, 69, 58) : Color.rgb(52, 199, 89));
         }
         refreshQueueSummary();
     }
 
     private void showSettings() {
-        final String[] options = {"Light appearance", "Dark appearance", "AMOLED appearance", "Check for update"};
+        SharedPreferences prefs = getPreferences(0);
+        boolean autoUpdate = prefs.getBoolean("auto_update_alerts", true);
+        long lastCheckedTime = prefs.getLong("last_update_check_time", 0);
+        String lastCheckedStr = lastCheckedTime == 0 ? "Never" : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(lastCheckedTime));
+
+        String ver = "1.1.4";
+        try {
+            PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pkg.versionName != null) ver = pkg.versionName;
+        } catch (Exception ignored) {}
+        final String installedVersion = ver;
+
+        final String[] options = {
+                "Appearance  •  " + appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1),
+                "Update alerts  •  " + (autoUpdate ? "On" : "Off"),
+                "Check for updates  •  v" + installedVersion,
+                "About  •  FastWiFi Technician"
+        };
+
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setItems(options, (d, which) -> {
-                    if (which == 3) checkForUpdate();
-                    else applyAppearance(which == 0 ? "light" : which == 1 ? "dark" : "amoled");
+                    if (which == 0) {
+                        showAppearanceSelector();
+                    } else if (which == 1) {
+                        boolean newVal = !autoUpdate;
+                        prefs.edit().putBoolean("auto_update_alerts", newVal).apply();
+                        showOneUiBottomSheet("Update alerts", "Update alerts are " + (newVal ? "on" : "off") + ".\nLast checked: " + lastCheckedStr);
+                    } else if (which == 2) {
+                        checkForUpdate();
+                    } else if (which == 3) {
+                        showAbout(installedVersion);
+                    }
                 })
                 .setNegativeButton("Close", null)
+                .create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
+    }
+
+    private void showAbout(String installedVersion) {
+        showOneUiBottomSheet(
+                "About",
+                "FastWiFi Technician\nVersion " + installedVersion +
+                        "\n\nGoogle Sheets and M-Pesa payment tools.\n\n" +
+                        "Unofficial One UI-inspired design reference: tribalfs/oneui-design.\n" +
+                        "Library licence: MIT.\n\n" +
+                        "FastWiFi Technician is not affiliated with or endorsed by Samsung."
+        );
+    }
+
+    private void showAppearanceSelector() {
+        final String[] themes = {"Light", "Dark", "AMOLED"};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Select Appearance Mode")
+                .setItems(themes, (d, which) -> {
+                    String mode = which == 0 ? "light" : which == 1 ? "dark" : "amoled";
+                    applyAppearance(mode);
+                })
+                .setNegativeButton("Cancel", null)
                 .create();
         dialog.setOnShowListener(d -> styleDialog(dialog, true));
         dialog.show();
@@ -1175,8 +1493,10 @@ public class MainActivity extends AppCompatActivity {
         appearance = mode;
         getPreferences(0).edit().putString("appearance", mode).apply();
         boolean light = "light".equals(mode);
-        int background = light ? Color.rgb(246, 246, 248) : "amoled".equals(mode) ? Color.BLACK : Color.rgb(18, 19, 22);
-        int card = light ? Color.WHITE : "amoled".equals(mode) ? Color.rgb(12, 12, 12) : Color.rgb(31, 32, 36);
+        boolean amoled = "amoled".equals(mode);
+
+        int background = light ? Color.rgb(246, 246, 248) : amoled ? Color.BLACK : Color.rgb(18, 19, 22);
+        int card = light ? Color.WHITE : amoled ? Color.rgb(16, 16, 18) : Color.rgb(31, 32, 36);
         int foreground = light ? Color.rgb(22, 24, 28) : Color.WHITE;
         int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
 
@@ -1186,11 +1506,34 @@ public class MainActivity extends AppCompatActivity {
             MaterialCardView syncCard = findViewById(R.id.syncStatusCard);
             if (paymentCard != null) paymentCard.setCardBackgroundColor(card);
             if (syncCard != null) syncCard.setCardBackgroundColor(card);
+            themeCards(pageRoot, card);
             setTextColors(pageRoot, foreground, secondary);
             saveButton.setTextColor(Color.WHITE);
             getWindow().setStatusBarColor(background);
             getWindow().setNavigationBarColor(background);
             getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        }
+        if (bottomNavigation != null) {
+            bottomNavigation.setCardBackgroundColor(card);
+        }
+        View appBarLayout = findViewById(R.id.appBarLayout);
+        if (appBarLayout != null) appBarLayout.setBackgroundColor(background);
+        if (navPayments != null) setNavigationSelected(navPayments, paymentsPageContainer != null && paymentsPageContainer.getVisibility() == View.VISIBLE);
+        if (navHistory != null) setNavigationSelected(navHistory, historyPageContainer != null && historyPageContainer.getVisibility() == View.VISIBLE);
+        if (navSettings != null) setNavigationSelected(navSettings, settingsPageContainer != null && settingsPageContainer.getVisibility() == View.VISIBLE);
+        populateSettingsPage();
+        if (historyPageContainer != null && historyPageContainer.getVisibility() == View.VISIBLE) populateHistoryPage();
+    }
+
+    private void themeCards(View view, int cardColor) {
+        if (view instanceof MaterialCardView) {
+            ((MaterialCardView) view).setCardBackgroundColor(cardColor);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                themeCards(group.getChildAt(i), cardColor);
+            }
         }
     }
 

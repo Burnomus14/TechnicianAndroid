@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="oneui_accent">#007AFF</color>
+    <color name="oneui_accent_pressed">#0068D8</color>
+
+    <color name="oneui_light_background">#F6F6F8</color>
+    <color name="oneui_light_surface">#FFFFFFFF</color>
+    <color name="oneui_light_text">#181A1F</color>
+    <color name="oneui_light_text_secondary">#70747C</color>
+    <color name="oneui_light_divider">#E5E6EA</color>
+
+    <color name="oneui_dark_background">#121316</color>
+    <color name="oneui_dark_surface">#1F2024</color>
+    <color name="oneui_dark_surface_elevated">#292A2F</color>
+    <color name="oneui_dark_text">#F7F7F8</color>
+    <color name="oneui_dark_text_secondary">#B5B8BE</color>
+    <color name="oneui_dark_divider">#303238</color>
+
+    <color name="oneui_amoled_background">#000000</color>
+    <color name="oneui_amoled_surface">#101012</color>
+    <color name="oneui_amoled_surface_elevated">#1A1A1C</color>
+    <color name="oneui_amoled_text">#FFFFFF</color>
+    <color name="oneui_amoled_text_secondary">#B8BAC0</color>
+    <color name="oneui_amoled_divider">#26272A</color>
+</resources>
