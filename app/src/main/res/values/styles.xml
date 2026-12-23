@@ -34,4 +34,9 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:letterSpacing">0</item>
     </style>
+
+    <style name="OneUiFloatingDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/oneui_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/oneui_dialog_exit</item>
+    </style>
 </resources>

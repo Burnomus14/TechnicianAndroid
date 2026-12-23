@@ -13,12 +13,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkInfo;
@@ -33,18 +35,20 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.button.MaterialButton;
@@ -56,7 +60,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -123,7 +126,9 @@ public class MainActivity extends AppCompatActivity {
     private long updateDownloadId = -1;
     private boolean waitingForInstallPermission = false;
     private boolean syncInFlight = false;
+    private boolean updateCheckInFlight = false;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private AlertDialog updateProgressDialog;
 
     private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -252,69 +257,118 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void styleDialog(AlertDialog dialog, boolean bottomSheet) {
-        try {
-            boolean light = "light".equals(appearance);
-            boolean amoled = "amoled".equals(appearance);
-            int bg = light ? Color.WHITE : amoled ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
+        int surface = dialogSurfaceColor();
+        int foreground = dialogForegroundColor();
+        int secondary = dialogSecondaryColor();
+        int accent = getColor(R.color.oneui_accent);
 
-            if (dialog.getWindow() != null) {
-                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(bg));
-                if (bottomSheet) {
-                    dialog.getWindow().setGravity(Gravity.BOTTOM);
-                    dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    dialog.getWindow().setWindowAnimations(android.R.style.Animation_InputMethod);
-                }
+        Window window = dialog.getWindow();
+        if (window != null) {
+            GradientDrawable card = new GradientDrawable();
+            card.setColor(surface);
+            card.setCornerRadius(dp(28));
+            card.setStroke(dp(1), dialogBorderColor());
+            window.setBackgroundDrawable(new InsetDrawable(card, dp(16), dp(8), dp(16), dp(24)));
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setWindowAnimations(R.style.OneUiFloatingDialogAnimation);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.dimAmount = 0.48f;
+            window.setAttributes(attributes);
+            applyDialogTheme(window.getDecorView(), surface, foreground, secondary);
+        }
+
+        styleDialogAction(dialog.getButton(AlertDialog.BUTTON_POSITIVE), true, accent, surface);
+        styleDialogAction(dialog.getButton(AlertDialog.BUTTON_NEGATIVE), false, accent, surface);
+        styleDialogAction(dialog.getButton(AlertDialog.BUTTON_NEUTRAL), false, accent, surface);
+    }
+
+    private void applyDialogTheme(View view, int surface, int foreground, int secondary) {
+        if (view instanceof EditText) {
+            EditText editText = (EditText) view;
+            editText.setTextColor(foreground);
+            editText.setHintTextColor(secondary);
+        } else if (view instanceof Button) {
+            ((Button) view).setTextColor(getColor(R.color.oneui_accent));
+        } else if (view instanceof TextView) {
+            ((TextView) view).setTextColor(foreground);
+        }
+        if (view instanceof ListView) view.setBackgroundColor(surface);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyDialogTheme(group.getChildAt(i), surface, foreground, secondary);
             }
-            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (pos != null) pos.setTextColor(Color.parseColor("#007AFF"));
-            Button neg = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            if (neg != null) neg.setTextColor(Color.parseColor("#007AFF"));
-            Button neu = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if (neu != null) neu.setTextColor(Color.parseColor("#007AFF"));
-        } catch (Exception ignored) {}
+        }
+    }
+
+    private void styleDialogAction(Button button, boolean primary, int accent, int surface) {
+        if (button == null) return;
+        GradientDrawable pill = new GradientDrawable();
+        pill.setShape(GradientDrawable.RECTANGLE);
+        pill.setCornerRadius(dp(24));
+        pill.setColor(primary ? accent : surface);
+        if (!primary) pill.setStroke(dp(1), dialogBorderColor());
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setCornerRadius(dp(24));
+        mask.setColor(Color.WHITE);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(36, 0, 122, 255)), pill, mask));
+        button.setTextColor(primary ? Color.WHITE : accent);
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(18), 0, dp(18), 0);
+    }
+
+    private int dialogSurfaceColor() {
+        if ("light".equals(appearance)) return Color.WHITE;
+        if ("amoled".equals(appearance)) return Color.rgb(24, 24, 24);
+        return Color.rgb(37, 38, 42);
+    }
+
+    private int dialogForegroundColor() {
+        return "light".equals(appearance) ? Color.rgb(24, 26, 31) : Color.rgb(248, 248, 250);
+    }
+
+    private int dialogSecondaryColor() {
+        return "light".equals(appearance) ? Color.rgb(105, 110, 118) : Color.rgb(185, 188, 195);
+    }
+
+    private int dialogBorderColor() {
+        if ("light".equals(appearance)) return Color.rgb(226, 228, 233);
+        return Color.rgb(48, 49, 53);
     }
 
     private void showOneUiBottomSheet(String title, String message) {
-        try {
-            boolean light = "light".equals(appearance);
-            boolean amoled = "amoled".equals(appearance);
-            int bg = light ? Color.WHITE : amoled ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
-            int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
-            int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
+        View view = getLayoutInflater().inflate(R.layout.dialog_oneui_bottom_sheet, null);
+        TextView titleView = view.findViewById(R.id.dialogTitle);
+        TextView msgView = view.findViewById(R.id.dialogMessage);
+        MaterialButton btn = view.findViewById(R.id.dialogButton);
+        View dragHandle = view.findViewById(R.id.dialogDragHandle);
 
-            View view = getLayoutInflater().inflate(R.layout.dialog_oneui_bottom_sheet, null);
-            TextView titleView = view.findViewById(R.id.dialogTitle);
-            TextView msgView = view.findViewById(R.id.dialogMessage);
-            MaterialButton btn = view.findViewById(R.id.dialogButton);
+        titleView.setText(title);
+        titleView.setTextColor(dialogForegroundColor());
+        msgView.setText(message);
+        msgView.setTextColor(dialogSecondaryColor());
+        btn.setTextColor(Color.WHITE);
+        btn.setBackgroundTintList(ColorStateList.valueOf(getColor(R.color.oneui_accent)));
 
-            titleView.setText(title);
-            titleView.setTextColor(fg);
-            msgView.setText(message);
-            msgView.setTextColor(secondary);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(view)
+                .create();
+        btn.setOnClickListener(v -> dialog.dismiss());
+        dialog.setOnShowListener(d -> {
+            styleDialog(dialog, true);
+            titleView.setTextColor(dialogForegroundColor());
+            msgView.setTextColor(dialogSecondaryColor());
             btn.setTextColor(Color.WHITE);
-
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setView(view)
-                    .create();
-
-            if (dialog.getWindow() != null) {
-                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(bg));
-                dialog.getWindow().setGravity(Gravity.BOTTOM);
-                dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dialog.getWindow().setWindowAnimations(android.R.style.Animation_InputMethod);
-            }
-
-            btn.setOnClickListener(v -> dialog.dismiss());
-            dialog.show();
-        } catch (Exception e) {
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setMessage(message)
-                    .setPositiveButton("Done", null)
-                    .create();
-            dialog.setOnShowListener(d -> styleDialog(dialog, true));
-            dialog.show();
-        }
+            GradientDrawable handle = new GradientDrawable();
+            handle.setColor(dialogBorderColor());
+            handle.setCornerRadius(dp(2));
+            dragHandle.setBackground(handle);
+        });
+        dialog.show();
     }
 
     private void loadTechnicians() {
@@ -495,7 +549,8 @@ public class MainActivity extends AppCompatActivity {
         String label = appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1);
         appearanceButton.setText(label);
         alertButton.setText("Update alerts: " + (alerts ? "On" : "Off"));
-        updateSummary.setText("Update alerts: " + (alerts ? "On" : "Off") + "\nLast checked: " + lastCheckedText);
+        updateSummary.setText("Installed version: " + displayVersion(BuildConfig.VERSION_NAME) +
+                "\nUpdate alerts: " + (alerts ? "On" : "Off") + "\nLast checked: " + lastCheckedText);
     }
 
     private void toggleUpdateAlerts() {
@@ -1235,85 +1290,203 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private ArrayAdapter<String> spinnerAdapter(ArrayList<String> items) {
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView item = (TextView) super.getView(position, convertView, parent);
+                item.setTextColor(dialogForegroundColor());
+                item.setPadding(dp(14), 0, dp(40), 0);
+                return item;
+            }
+
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView item = (TextView) super.getDropDownView(position, convertView, parent);
+                item.setTextColor(dialogForegroundColor());
+                item.setTextSize(15f);
+                item.setMinHeight(dp(48));
+                item.setPadding(dp(18), dp(10), dp(18), dp(10));
+                item.setBackgroundColor(Color.TRANSPARENT);
+                return item;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         return adapter;
     }
 
+    private void styleSpinnerPopups() {
+        GradientDrawable popup = new GradientDrawable();
+        popup.setColor(dialogSurfaceColor());
+        popup.setCornerRadius(dp(16));
+        popup.setStroke(dp(1), dialogBorderColor());
+        stationSpinner.setPopupBackgroundDrawable(popup);
+        plotSpinner.setPopupBackgroundDrawable(popup.getConstantState().newDrawable().mutate());
+        technicianSpinner.setPopupBackgroundDrawable(popup.getConstantState().newDrawable().mutate());
+    }
+
     private void checkForUpdate() {
+        if (updateCheckInFlight) return;
+        updateCheckInFlight = true;
         setStatus("Checking GitHub releases…", false);
+        showUpdateProgress();
         worker.execute(() -> {
             UpdateChecker.CheckResult result = UpdateChecker.fetchLatestRelease();
-            SharedPreferences prefs = getPreferences(0);
-            prefs.edit().putLong("last_update_check_time", System.currentTimeMillis()).apply();
+            if (result.error == null && result.info != null) {
+                getPreferences(0).edit()
+                        .putLong("last_update_check_time", System.currentTimeMillis())
+                        .apply();
+            }
 
             runOnUiThread(() -> {
+                updateCheckInFlight = false;
+                dismissUpdateProgress();
+                populateSettingsPage();
                 if (result.error != null) {
                     setStatus("Update check failed: " + result.error, true);
                     showOneUiBottomSheet("Update Check Failed", result.error);
                     return;
                 }
                 try {
-                    PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
-                    String current = pkg.versionName;
+                    String current = BuildConfig.VERSION_NAME;
                     UpdateChecker.ReleaseInfo release = result.info;
                     if (release == null) {
-                        showOneUiBottomSheet("No Releases", "No public GitHub release found.");
+                        setStatus("No public GitHub release was returned.", true);
+                        showOneUiBottomSheet("No Releases", "GitHub did not return a public release.");
                         return;
                     }
-                    boolean newer = UpdateChecker.isNewer(current, release.tagName);
-                    if (!newer) {
-                        showOneUiBottomSheet("You're Up to Date", "Installed version matches the latest release.\n\nInstalled: v" + current + "\nLatest Release: " + release.tagName);
+                    int comparison = UpdateChecker.compareVersions(release.tagName, current);
+                    if (comparison <= 0) {
+                        String installed = displayVersion(current);
+                        setStatus("Up to date (" + installed + ")", false);
+                        showOneUiBottomSheet("You're Up to Date",
+                                "Up to date (" + installed + ")\n\nInstalled version: " + installed +
+                                        "\nLatest release: " + displayVersion(release.tagName));
                     } else {
+                        String latest = displayVersion(release.tagName);
+                        boolean hasApk = release.apkDownloadUrl != null;
+                        String releaseNotes = release.notes.isEmpty() ? "No release notes were provided." : release.notes;
                         AlertDialog dialog = new AlertDialog.Builder(this)
-                                .setTitle("Update Available (" + release.tagName + ")")
-                                .setMessage("Version " + release.tagName + " is available.\n\nCurrent: v" + current + "\nLatest: " + release.tagName + "\n\n" + release.notes)
+                                .setTitle("Update Available")
+                                .setMessage("Installed: " + displayVersion(current) +
+                                        "\nLatest: " + latest + "\n\n" + releaseNotes +
+                                        (hasApk ? "" : "\n\nNo APK is attached. Continue to the release page to download available files."))
                                 .setNegativeButton("Later", null)
-                                .setNeutralButton("Release Page", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))))
-                                .setPositiveButton("Download", (d, w) -> downloadUpdate(release.apkDownloadUrl, release.tagName))
+                                .setNeutralButton("Release Page", (d, w) -> openReleasePage(release.htmlUrl))
+                                .setPositiveButton(hasApk ? "Download Update" : "Open Release Page",
+                                        (d, w) -> {
+                                            if (hasApk) downloadUpdate(release.apkDownloadUrl, release.tagName);
+                                            else openReleasePage(release.htmlUrl);
+                                        })
                                 .create();
                         dialog.setOnShowListener(d -> styleDialog(dialog, true));
                         dialog.show();
                     }
                 } catch (Exception e) {
                     setStatus("Update check error: " + messageOf(e), true);
+                    showOneUiBottomSheet("Update Check Failed", messageOf(e));
                 }
             });
         });
     }
 
+    private String displayVersion(String version) {
+        String normalized = version == null ? "" : version.trim();
+        if (normalized.startsWith("v") || normalized.startsWith("V")) normalized = normalized.substring(1);
+        return "v" + normalized;
+    }
+
+    private void showUpdateProgress() {
+        dismissUpdateProgress();
+        LinearLayout content = new LinearLayout(this);
+        content.setGravity(Gravity.CENTER_VERTICAL);
+        content.setOrientation(LinearLayout.HORIZONTAL);
+        content.setPadding(dp(24), dp(24), dp(24), dp(24));
+        ProgressBar progress = new ProgressBar(this);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.oneui_accent)));
+        content.addView(progress, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        TextView message = new TextView(this);
+        message.setText("Checking GitHub releases…");
+        message.setTextColor(dialogForegroundColor());
+        message.setTextSize(15f);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        messageParams.leftMargin = dp(18);
+        content.addView(message, messageParams);
+
+        updateProgressDialog = new AlertDialog.Builder(this)
+                .setView(content)
+                .setCancelable(false)
+                .create();
+        updateProgressDialog.setOnShowListener(d -> styleDialog(updateProgressDialog, true));
+        updateProgressDialog.show();
+    }
+
+    private void dismissUpdateProgress() {
+        if (updateProgressDialog != null) {
+            if (updateProgressDialog.isShowing()) updateProgressDialog.dismiss();
+            updateProgressDialog = null;
+        }
+    }
+
     private void downloadUpdate(String address, String version) {
         try {
-            if (address == null || address.trim().isEmpty()) {
-                showOneUiBottomSheet("Download Error", "APK download link is empty or missing in GitHub release assets.");
-                return;
+            if (!UpdateChecker.isAllowedReleaseUrl(address)) {
+                throw new IllegalArgumentException("GitHub did not provide a valid APK download URL.");
             }
             Uri uri = Uri.parse(address);
             DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (manager == null) throw new IllegalStateException("Android DownloadManager is unavailable.");
             DownloadManager.Request request = new DownloadManager.Request(uri)
                     .setTitle("FastWiFi Update v" + version)
-                    .setDescription("Downloading APK")
+                    .setDescription("Downloading FastWiFi Technician update")
                     .setMimeType("application/vnd.android.package-archive")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
                             "fastwifi-update-" + version.replaceAll("[^A-Za-z0-9._-]", "_") + ".apk");
             updateDownloadId = manager.enqueue(request);
             setStatus("Downloading v" + version + "…", false);
-            showOneUiBottomSheet("Downloading Update", "Download started in background for version " + version + ".");
+            showOneUiBottomSheet("Downloading Update",
+                    "Android DownloadManager is downloading v" + version +
+                            ". You’ll receive a system notification when it finishes.");
         } catch (Exception e) {
             setStatus("Download failed: " + messageOf(e), true);
             showOneUiBottomSheet("Download Failed", messageOf(e));
         }
     }
 
+    private void openReleasePage(String address) {
+        if (!UpdateChecker.isAllowedReleaseUrl(address)) {
+            setStatus("GitHub release page URL is invalid.", true);
+            showOneUiBottomSheet("Release Page Unavailable", "GitHub did not provide a valid release page URL.");
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
+        } catch (Exception e) {
+            setStatus("Could not open the GitHub release page: " + messageOf(e), true);
+            showOneUiBottomSheet("Could Not Open Release Page", messageOf(e));
+        }
+    }
+
     private void handleUpdateDownload(long id) {
         DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        if (manager == null) {
+            showOneUiBottomSheet("Download Failed", "Android DownloadManager is unavailable.");
+            return;
+        }
         Cursor cursor = manager.query(new DownloadManager.Query().setFilterById(id));
+        if (cursor == null) {
+            showOneUiBottomSheet("Download Failed", "Could not read the update download status.");
+            return;
+        }
         try {
             if (!cursor.moveToFirst()) throw new Exception("Download not found.");
             int column = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
-            if (column < 0 || cursor.getInt(column) != DownloadManager.STATUS_SUCCESSFUL)
-                throw new Exception("Download unsuccessful.");
+            if (column < 0) throw new Exception("Download status is unavailable.");
+            int status = cursor.getInt(column);
+            if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                int reasonColumn = cursor.getColumnIndex(DownloadManager.COLUMN_REASON);
+                String reason = reasonColumn < 0 ? "" : " (reason " + cursor.getInt(reasonColumn) + ")";
+                throw new Exception("Update download did not complete" + reason + ".");
+            }
 
             if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                 waitingForInstallPermission = true;
@@ -1324,28 +1497,25 @@ public class MainActivity extends AppCompatActivity {
             openInstaller(manager, id);
         } catch (Exception e) {
             setStatus("Could not open installer: " + messageOf(e), true);
+            showOneUiBottomSheet("Update Download Failed", messageOf(e));
         } finally {
             cursor.close();
         }
     }
 
     private void openInstaller(DownloadManager manager, long id) {
-        Uri apkUri = null;
         try {
-            Uri fileUri = manager.getUriForDownloadedFile(id);
-            if (fileUri != null && fileUri.getPath() != null) {
-                File file = new File(fileUri.getPath());
-                apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
-            }
-        } catch (Exception ignored) {}
-
-        if (apkUri == null) { setStatus("APK file missing.", true); return; }
-        waitingForInstallPermission = false;
-        Intent install = new Intent(Intent.ACTION_VIEW);
-        install.setDataAndType(apkUri, "application/vnd.android.package-archive");
-        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(install);
+            Uri apkUri = manager.getUriForDownloadedFile(id);
+            if (apkUri == null) throw new IllegalStateException("The downloaded APK file is missing.");
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+            waitingForInstallPermission = false;
+        } catch (Exception e) {
+            setStatus("Could not open the APK installer: " + messageOf(e), true);
+            showOneUiBottomSheet("Could Not Open Installer", messageOf(e));
+        }
     }
 
     @Override protected void onResume() {
@@ -1429,12 +1599,7 @@ public class MainActivity extends AppCompatActivity {
         long lastCheckedTime = prefs.getLong("last_update_check_time", 0);
         String lastCheckedStr = lastCheckedTime == 0 ? "Never" : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(lastCheckedTime));
 
-        String ver = "1.1.4";
-        try {
-            PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
-            if (pkg.versionName != null) ver = pkg.versionName;
-        } catch (Exception ignored) {}
-        final String installedVersion = ver;
+        final String installedVersion = BuildConfig.VERSION_NAME;
 
         final String[] options = {
                 "Appearance  •  " + appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1),
@@ -1476,17 +1641,87 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showAppearanceSelector() {
-        final String[] themes = {"Light", "Dark", "AMOLED"};
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Select Appearance Mode")
-                .setItems(themes, (d, which) -> {
-                    String mode = which == 0 ? "light" : which == 1 ? "dark" : "amoled";
-                    applyAppearance(mode);
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(18), dp(24), dp(20));
+        content.setBackgroundColor(Color.TRANSPARENT);
+
+        TextView title = new TextView(this);
+        title.setText("Select Appearance Mode");
+        title.setTextSize(20f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(dialogForegroundColor());
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.bottomMargin = dp(12);
+        content.addView(title, titleParams);
+
+        String[] themes = {"Light", "Dark", "AMOLED"};
+        String[] modes = {"light", "dark", "amoled"};
+        TextView[] optionViews = new TextView[themes.length];
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(content).create();
+        for (int i = 0; i < themes.length; i++) {
+            final String mode = modes[i];
+            TextView option = new TextView(this);
+            optionViews[i] = option;
+            option.setTextSize(16f);
+            option.setGravity(Gravity.CENTER_VERTICAL);
+            option.setMinHeight(dp(52));
+            option.setPadding(dp(14), dp(10), dp(14), dp(10));
+            option.setBackground(makeThemeOptionBackground(i == selectedThemeIndex(modes)));
+            option.setOnClickListener(v -> {
+                applyAppearance(mode);
+                dialog.dismiss();
+            });
+            LinearLayout.LayoutParams optionParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            optionParams.bottomMargin = dp(8);
+            content.addView(option, optionParams);
+        }
+        refreshThemeOptions(themes, modes, optionViews);
+
+        MaterialButton cancel = new MaterialButton(this);
+        cancel.setText("Cancel");
+        cancel.setTextColor(getColor(R.color.oneui_accent));
+        cancel.setBackgroundTintList(ColorStateList.valueOf(dialogSurfaceColor()));
+        cancel.setStrokeColor(ColorStateList.valueOf(dialogBorderColor()));
+        cancel.setStrokeWidth(dp(1));
+        cancel.setCornerRadius(dp(24));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        content.addView(cancel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+
+        dialog.setOnShowListener(d -> {
+            styleDialog(dialog, true);
+            refreshThemeOptions(themes, modes, optionViews);
+        });
         dialog.show();
+    }
+
+    private int selectedThemeIndex(String[] modes) {
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i].equals(appearance)) return i;
+        }
+        return 0;
+    }
+
+    private GradientDrawable makeThemeOptionBackground(boolean selected) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(selected
+                ? ("light".equals(appearance) ? Color.rgb(235, 243, 255) : Color.rgb(29, 49, 73))
+                : dialogSurfaceColor());
+        drawable.setCornerRadius(dp(14));
+        drawable.setStroke(dp(1), selected ? getColor(R.color.oneui_accent) : dialogBorderColor());
+        return drawable;
+    }
+
+    private void refreshThemeOptions(String[] themes, String[] modes, TextView[] optionViews) {
+        for (int i = 0; i < optionViews.length; i++) {
+            boolean selected = modes[i].equals(appearance);
+            optionViews[i].setText((selected ? "✓   " : "      ") + themes[i]);
+            optionViews[i].setTextColor(selected ? getColor(R.color.oneui_accent) : dialogForegroundColor());
+            optionViews[i].setBackground(makeThemeOptionBackground(selected));
+        }
     }
 
     private void applyAppearance(String mode) {
@@ -1518,6 +1753,7 @@ public class MainActivity extends AppCompatActivity {
         }
         View appBarLayout = findViewById(R.id.appBarLayout);
         if (appBarLayout != null) appBarLayout.setBackgroundColor(background);
+        if (stationSpinner != null && plotSpinner != null && technicianSpinner != null) styleSpinnerPopups();
         if (navPayments != null) setNavigationSelected(navPayments, paymentsPageContainer != null && paymentsPageContainer.getVisibility() == View.VISIBLE);
         if (navHistory != null) setNavigationSelected(navHistory, historyPageContainer != null && historyPageContainer.getVisibility() == View.VISIBLE);
         if (navSettings != null) setNavigationSelected(navSettings, settingsPageContainer != null && settingsPageContainer.getVisibility() == View.VISIBLE);

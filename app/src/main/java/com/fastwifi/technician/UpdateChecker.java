@@ -7,7 +7,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.math.BigInteger;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -20,6 +23,10 @@ final class UpdateChecker {
     private static final int MAX_RESPONSE_BYTES = 256 * 1024;
     private static final int MAX_NOTES_CHARS = 600;
     static final int MAX_REDIRECTS = 5;
+    private static final Pattern SEMVER_PATTERN = Pattern.compile(
+            "^[vV]?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)" +
+                    "(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?" +
+                    "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$");
 
     private UpdateChecker() {}
 
@@ -50,29 +57,49 @@ final class UpdateChecker {
     }
 
     static int compareVersions(String a, String b) {
-        int[] pa = parseVersionParts(a);
-        int[] pb = parseVersionParts(b);
-        if (pa == null || pb == null) return 0;
-        int len = Math.max(pa.length, pb.length);
-        for (int i = 0; i < len; i++) {
-            int va = i < pa.length ? pa[i] : 0;
-            int vb = i < pb.length ? pb[i] : 0;
-            if (va != vb) return Integer.compare(va, vb);
+        SemanticVersion va = parseVersion(a);
+        SemanticVersion vb = parseVersion(b);
+        for (int i = 0; i < 3; i++) {
+            int compared = va.core[i].compareTo(vb.core[i]);
+            if (compared != 0) return compared;
         }
-        return 0;
+        if (va.prerelease.length == 0 || vb.prerelease.length == 0) {
+            if (va.prerelease.length == vb.prerelease.length) return 0;
+            return va.prerelease.length == 0 ? 1 : -1;
+        }
+        int identifiers = Math.min(va.prerelease.length, vb.prerelease.length);
+        for (int i = 0; i < identifiers; i++) {
+            String left = va.prerelease[i];
+            String right = vb.prerelease[i];
+            boolean leftNumeric = isNumericIdentifier(left);
+            boolean rightNumeric = isNumericIdentifier(right);
+            int compared;
+            if (leftNumeric && rightNumeric) {
+                compared = new BigInteger(left).compareTo(new BigInteger(right));
+            } else if (leftNumeric != rightNumeric) {
+                compared = leftNumeric ? -1 : 1;
+            } else {
+                compared = left.compareTo(right);
+            }
+            if (compared != 0) return compared;
+        }
+        return Integer.compare(va.prerelease.length, vb.prerelease.length);
     }
 
     static boolean isNewer(String currentVersion, String latestTag) {
         return compareVersions(latestTag, currentVersion) > 0;
     }
 
-    static boolean isAllowedReleaseUrl(String url) {
-        if (url == null) return false;
-        String u = url.trim().toLowerCase(Locale.ROOT);
-        return u.startsWith("https://github.com/")
-                || u.startsWith("https://api.github.com/")
-                || u.contains("github.com")
-                || u.contains("githubusercontent.com");
+    static boolean isAllowedReleaseUrl(String address) {
+        if (address == null) return false;
+        try {
+            URL url = new URL(address.trim());
+            if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null) return false;
+            String host = url.getHost().toLowerCase(Locale.ROOT);
+            return "github.com".equals(host) || host.endsWith(".githubusercontent.com");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static boolean isRedirectStatus(int statusCode) {
@@ -107,33 +134,42 @@ final class UpdateChecker {
         }
     }
 
-    private static int[] parseVersionParts(String raw) {
-        if (raw == null) return null;
-        String s = raw.trim();
-        if (s.isEmpty()) return null;
-        if (s.charAt(0) == 'v' || s.charAt(0) == 'V') {
-            s = s.substring(1).trim();
-        }
-        int dash = s.indexOf('-');
-        if (dash >= 0) {
-            s = s.substring(0, dash).trim();
-        }
-        if (s.isEmpty()) return null;
-        String[] segs = s.split("\\.");
-        if (segs.length == 0) return null;
-        int[] out = new int[segs.length];
-        for (int i = 0; i < segs.length; i++) {
-            String seg = segs[i].trim();
-            if (seg.isEmpty()) return null;
-            try {
-                int v = Integer.parseInt(seg);
-                if (v < 0) return null;
-                out[i] = v;
-            } catch (NumberFormatException e) {
-                return null;
+    private static SemanticVersion parseVersion(String raw) {
+        if (raw == null) throw new IllegalArgumentException("Version is missing");
+        Matcher matcher = SEMVER_PATTERN.matcher(raw.trim());
+        if (!matcher.matches()) throw new IllegalArgumentException("Invalid semantic version: " + raw);
+
+        BigInteger[] core = new BigInteger[]{
+                new BigInteger(matcher.group(1)),
+                new BigInteger(matcher.group(2)),
+                new BigInteger(matcher.group(3))
+        };
+        String prerelease = matcher.group(4);
+        String[] identifiers = prerelease == null ? new String[0] : prerelease.split("\\.");
+        for (String identifier : identifiers) {
+            if (isNumericIdentifier(identifier) && identifier.length() > 1 && identifier.charAt(0) == '0') {
+                throw new IllegalArgumentException("Numeric prerelease identifiers cannot have leading zeroes");
             }
         }
-        return out;
+        return new SemanticVersion(core, identifiers);
+    }
+
+    private static boolean isNumericIdentifier(String identifier) {
+        if (identifier.isEmpty()) return false;
+        for (int i = 0; i < identifier.length(); i++) {
+            if (identifier.charAt(i) < '0' || identifier.charAt(i) > '9') return false;
+        }
+        return true;
+    }
+
+    private static final class SemanticVersion {
+        final BigInteger[] core;
+        final String[] prerelease;
+
+        SemanticVersion(BigInteger[] core, String[] prerelease) {
+            this.core = core;
+            this.prerelease = prerelease;
+        }
     }
 
     static ReleaseInfo parseReleaseJson(String json) {
@@ -161,7 +197,7 @@ final class UpdateChecker {
                     if (a == null) continue;
                     String aname = a.optString("name", "").trim().toLowerCase(Locale.ROOT);
                     String dl = a.optString("browser_download_url", "").trim();
-                    if (apkUrl == null && aname.endsWith(".apk")) {
+                    if (apkUrl == null && aname.endsWith(".apk") && isAllowedReleaseUrl(dl)) {
                         apkUrl = dl;
                     }
                 }
@@ -206,6 +242,12 @@ final class UpdateChecker {
                         }
                         current = next;
                         continue;
+                    }
+                    if (code == 403 || code == 429) {
+                        return new CheckResult(null, "GitHub API rate limit reached or access was denied (HTTP " + code + "). Try again later.");
+                    }
+                    if (code == 404) {
+                        return new CheckResult(null, "Repository or latest public release was not found (HTTP 404). The repository may be private or have no published release.");
                     }
                     if (code != 200) {
                         return new CheckResult(null, "GitHub returned HTTP " + code);
