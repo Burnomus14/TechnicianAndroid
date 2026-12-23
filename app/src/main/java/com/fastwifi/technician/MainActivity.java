@@ -14,6 +14,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.content.res.ColorStateList;
@@ -64,6 +65,7 @@ import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -104,6 +106,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String PENDING_PLOTS_KEY = "pending_plots";
     private static final String TECHNICIANS_KEY = "saved_technicians";
     private static final String CHANNEL_ID = "fastwifi_notifications";
+    private static final long AUTO_UPDATE_CHECK_INTERVAL_MILLIS = 24L * 60 * 60 * 1000;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayList<String> stations = new ArrayList<>();
@@ -138,6 +141,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean waitingForInstallPermission = false;
     private boolean syncInFlight = false;
     private boolean updateCheckInFlight = false;
+    private boolean updatingAlertSwitch = false;
     private ConnectivityManager.NetworkCallback networkCallback;
     private AlertDialog updateProgressDialog;
 
@@ -155,6 +159,7 @@ public class MainActivity extends AppCompatActivity {
         createNotificationChannel();
         bindViews();
         applyHeaderInsets();
+        applySettingsHeaderInsets();
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
@@ -176,6 +181,7 @@ public class MainActivity extends AppCompatActivity {
         setTechnicianAdapter(preferences.getString("last_technician", ""));
         refreshQueueSummary();
         applyAppearance(appearance);
+        maybeCheckForUpdateAutomatically();
         fetchGoogleSheetData();
     }
 
@@ -190,6 +196,20 @@ public class MainActivity extends AppCompatActivity {
             return insets;
         });
         ViewCompat.requestApplyInsets(header);
+    }
+
+    private void applySettingsHeaderInsets() {
+        if (pageRoot == null) return;
+        TextView settingsTitle = findViewById(R.id.settingsPageTitle);
+        if (settingsTitle == null) return;
+        int baseTopPadding = settingsTitle.getPaddingTop();
+        ViewCompat.setOnApplyWindowInsetsListener(pageRoot, (view, insets) -> {
+            int statusBarInset = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            settingsTitle.setPadding(settingsTitle.getPaddingLeft(), baseTopPadding + statusBarInset,
+                    settingsTitle.getPaddingRight(), settingsTitle.getPaddingBottom());
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(pageRoot);
     }
 
     private void createNotificationChannel() {
@@ -264,7 +284,14 @@ public class MainActivity extends AppCompatActivity {
         navHistory.setOnClickListener(v -> showFloatingPage("history"));
         navSettings.setOnClickListener(v -> showFloatingPage("settings"));
         findViewById(R.id.settingsAppearanceButton).setOnClickListener(v -> showAppearanceSelector());
-        findViewById(R.id.settingsAlertButton).setOnClickListener(v -> toggleUpdateAlerts());
+        MaterialSwitch alertSwitch = findViewById(R.id.settingsAlertSwitch);
+        alertSwitch.setOnCheckedChangeListener((button, enabled) -> {
+            if (updatingAlertSwitch) return;
+            getPreferences(0).edit().putBoolean("auto_update_alerts", enabled).apply();
+            setStatus("Automatic update alerts are " + (enabled ? "on." : "off."), false);
+        });
+        findViewById(R.id.settingsAlertRow).setOnClickListener(
+                v -> alertSwitch.setChecked(!alertSwitch.isChecked()));
         findViewById(R.id.settingsUpdateButton).setOnClickListener(v -> checkForUpdate());
         saveButton.setOnClickListener(v -> saveEntry());
         syncButton.setOnClickListener(v -> syncQueue());
@@ -716,16 +743,23 @@ public class MainActivity extends AppCompatActivity {
 
     private void populateSettingsPage() {
         MaterialButton appearanceButton = findViewById(R.id.settingsAppearanceButton);
-        MaterialButton alertButton = findViewById(R.id.settingsAlertButton);
+        MaterialSwitch alertSwitch = findViewById(R.id.settingsAlertSwitch);
         TextView updateSummary = findViewById(R.id.settingsUpdateSummary);
         SharedPreferences prefs = getPreferences(0);
         boolean alerts = prefs.getBoolean("auto_update_alerts", true);
         String lastCheckedText = lastUpdateCheckText(prefs);
         String label = appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1);
         appearanceButton.setText(label);
-        alertButton.setText("Update alerts: " + (alerts ? "On" : "Off"));
-        updateSummary.setText("Installed version: " + displayVersion(BuildConfig.VERSION_NAME) +
-                "\nUpdate alerts: " + (alerts ? "On" : "Off") + "\nLast checked: " + lastCheckedText);
+        if (alertSwitch.isChecked() != alerts) {
+            updatingAlertSwitch = true;
+            try {
+                alertSwitch.setChecked(alerts);
+            } finally {
+                updatingAlertSwitch = false;
+            }
+        }
+        updateSummary.setText("Installed version: " + displayVersion(installedVersionName()) +
+                "\nLast checked: " + lastCheckedText);
     }
 
     private String lastUpdateCheckText(SharedPreferences prefs) {
@@ -733,15 +767,6 @@ public class MainActivity extends AppCompatActivity {
         return checkedAt == 0
                 ? "Never"
                 : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(checkedAt));
-    }
-
-    private void toggleUpdateAlerts() {
-        SharedPreferences prefs = getPreferences(0);
-        boolean enabled = prefs.getBoolean("auto_update_alerts", true);
-        prefs.edit().putBoolean("auto_update_alerts", !enabled).apply();
-        populateSettingsPage();
-        showOneUiBottomSheet("Update alerts",
-                "Update notifications are " + (!enabled ? "enabled" : "disabled") + ".");
     }
 
     private void populateHistoryPage() {
@@ -1521,11 +1546,26 @@ public class MainActivity extends AppCompatActivity {
         return "amoled".equals(appearance) ? Color.rgb(38, 38, 38) : Color.rgb(46, 46, 46);
     }
 
+    private void maybeCheckForUpdateAutomatically() {
+        SharedPreferences prefs = getPreferences(0);
+        if (!prefs.getBoolean("auto_update_alerts", true)) return;
+        long lastAutomaticCheck = prefs.getLong("last_auto_update_check_time", 0);
+        long now = System.currentTimeMillis();
+        if (lastAutomaticCheck != 0 && now - lastAutomaticCheck < AUTO_UPDATE_CHECK_INTERVAL_MILLIS) return;
+        prefs.edit().putLong("last_auto_update_check_time", now).apply();
+        checkForUpdate(true);
+    }
+
     private void checkForUpdate() {
+        checkForUpdate(false);
+    }
+
+    private void checkForUpdate(boolean automatic) {
         if (updateCheckInFlight) return;
+        if (automatic && !getPreferences(0).getBoolean("auto_update_alerts", true)) return;
         updateCheckInFlight = true;
         setStatus("Checking GitHub releases…", false);
-        showUpdateProgress();
+        if (!automatic) showUpdateProgress();
         worker.execute(() -> {
             UpdateChecker.CheckResult result = UpdateChecker.fetchLatestRelease();
             if (result.error == null && result.info != null) {
@@ -1540,15 +1580,17 @@ public class MainActivity extends AppCompatActivity {
                 populateSettingsPage();
                 if (result.error != null) {
                     setStatus("Update check failed: " + result.error, true);
-                    showOneUiBottomSheet("Update Check Failed", result.error);
+                    if (!automatic) showOneUiBottomSheet("Update Check Failed", result.error);
                     return;
                 }
                 try {
-                    String current = BuildConfig.VERSION_NAME;
+                    String current = installedVersionName();
                     UpdateChecker.ReleaseInfo release = result.info;
                     if (release == null) {
                         setStatus("No public GitHub release was returned.", true);
-                        showOneUiBottomSheet("No Releases", "GitHub did not return a public release.");
+                        if (!automatic) {
+                            showOneUiBottomSheet("No Releases", "GitHub did not return a public release.");
+                        }
                         return;
                     }
                     int comparison = UpdateChecker.compareVersions(release.tagName, current);
@@ -1556,11 +1598,14 @@ public class MainActivity extends AppCompatActivity {
                     if (comparison <= 0) {
                         String installed = displayVersion(current);
                         setStatus("Up to date (" + installed + ")", false);
-                        showOneUiBottomSheet("You're Up to Date",
-                                "Up to date (" + installed + ")\n\nInstalled version: " + installed +
-                                        "\nLatest release: " + displayVersion(release.tagName) +
-                                        "\nLast checked: " + checkedAt);
+                        if (!automatic) {
+                            showOneUiBottomSheet("You're Up to Date",
+                                    "Up to date (" + installed + ")\n\nInstalled version: " + installed +
+                                            "\nLatest release: " + displayVersion(release.tagName) +
+                                            "\nLast checked: " + checkedAt);
+                        }
                     } else {
+                        if (automatic && !getPreferences(0).getBoolean("auto_update_alerts", true)) return;
                         String latest = displayVersion(release.tagName);
                         boolean hasApk = release.apkDownloadUrl != null;
                         String releaseNotes = release.notes.isEmpty() ? "No release notes were provided." : release.notes;
@@ -1583,7 +1628,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 } catch (Exception e) {
                     setStatus("Update check error: " + messageOf(e), true);
-                    showOneUiBottomSheet("Update Check Failed", messageOf(e));
+                    if (!automatic) showOneUiBottomSheet("Update Check Failed", messageOf(e));
                 }
             });
         });
@@ -1595,6 +1640,18 @@ public class MainActivity extends AppCompatActivity {
             normalized = normalized.substring(1);
         }
         return "v" + normalized;
+    }
+
+    private String installedVersionName() {
+        try {
+            PackageManager packageManager = getPackageManager();
+            PackageInfo packageInfo = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ? packageManager.getPackageInfo(getPackageName(), PackageManager.PackageInfoFlags.of(0))
+                    : packageManager.getPackageInfo(getPackageName(), 0);
+            return TextUtils.isEmpty(packageInfo.versionName) ? BuildConfig.VERSION_NAME : packageInfo.versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException("Unable to read the installed app version.", e);
+        }
     }
 
     private void showUpdateProgress() {
@@ -1808,12 +1865,12 @@ public class MainActivity extends AppCompatActivity {
         long lastCheckedTime = prefs.getLong("last_update_check_time", 0);
         String lastCheckedStr = lastCheckedTime == 0 ? "Never" : new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(new Date(lastCheckedTime));
 
-        final String installedVersion = BuildConfig.VERSION_NAME;
+        final String installedVersion = installedVersionName();
 
         final String[] options = {
                 "Appearance  •  " + appearance.substring(0, 1).toUpperCase(Locale.ROOT) + appearance.substring(1),
                 "Update alerts  •  " + (autoUpdate ? "On" : "Off"),
-                "Check for updates  •  v" + installedVersion,
+                "Check for updates  •  " + displayVersion(installedVersion),
                 "About  •  FastWiFi Technician"
         };
 
@@ -1952,6 +2009,11 @@ public class MainActivity extends AppCompatActivity {
             if (syncCard != null) syncCard.setCardBackgroundColor(card);
             themeCards(pageRoot, card);
             setTextColors(pageRoot, foreground, secondary);
+            TextView updateSummary = findViewById(R.id.settingsUpdateSummary);
+            TextView updateAlertSubtitle = findViewById(R.id.settingsAlertSubtitle);
+            if (updateSummary != null) updateSummary.setTextColor(secondary);
+            if (updateAlertSubtitle != null) updateAlertSubtitle.setTextColor(secondary);
+            styleUpdateAlertsSwitch(light);
             if (messageInput != null) {
                 int hintColor = light ? secondary : Color.rgb(142, 142, 147);
                 ColorStateList hintColors = ColorStateList.valueOf(hintColor);
@@ -1982,6 +2044,19 @@ public class MainActivity extends AppCompatActivity {
         if (navSettings != null) setNavigationSelected(navSettings, settingsPageContainer != null && settingsPageContainer.getVisibility() == View.VISIBLE);
         populateSettingsPage();
         if (historyPageContainer != null && historyPageContainer.getVisibility() == View.VISIBLE) populateHistoryPage();
+    }
+
+    private void styleUpdateAlertsSwitch(boolean light) {
+        MaterialSwitch alertSwitch = findViewById(R.id.settingsAlertSwitch);
+        if (alertSwitch == null) return;
+        int offTrack = light ? Color.rgb(209, 209, 214) : Color.rgb(58, 58, 60);
+        int[][] states = {
+                {android.R.attr.state_checked},
+                {}
+        };
+        int[] colors = {getColor(R.color.oneui_accent), offTrack};
+        alertSwitch.setTrackTintList(new ColorStateList(states, colors));
+        alertSwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
     }
 
     private void themeCards(View view, int cardColor) {

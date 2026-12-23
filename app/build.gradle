@@ -1,5 +1,52 @@
 plugins { id 'com.android.application' }
 
+def fallbackVersionName = '1.1.8'
+def parseReleaseVersion = { String value ->
+    String normalized = value.trim().replaceFirst('(?i)^v+', '')
+    def matcher = normalized =~ /^(\d+)\.(\d+)\.(\d+)$/
+    if (!matcher.matches()) return null
+    [
+            name : normalized,
+            major: matcher[0][1].toInteger(),
+            minor: matcher[0][2].toInteger(),
+            patch: matcher[0][3].toInteger()
+    ]
+}
+def compareReleaseVersions = { left, right ->
+    if (left.major != right.major) return left.major <=> right.major
+    if (left.minor != right.minor) return left.minor <=> right.minor
+    left.patch <=> right.patch
+}
+def gitTagsOutput = providers.exec {
+    commandLine 'git', 'tag', '--merged', 'HEAD', '--list'
+    ignoreExitValue = true
+}
+def gitTags = gitTagsOutput.result.get().exitValue == 0
+        ? gitTagsOutput.standardOutput.asText.get().readLines()
+        : []
+def validGitVersions = gitTags.collect(parseReleaseVersion)
+        .findAll { it != null }
+        .sort(compareReleaseVersions)
+def latestGitVersion = validGitVersions.isEmpty() ? null : validGitVersions.last()
+def requestedVersionName = providers.gradleProperty('versionName').orNull
+def versionInput = requestedVersionName ?: latestGitVersion?.name ?: fallbackVersionName
+def selectedVersion = parseReleaseVersion(versionInput)
+if (selectedVersion == null) {
+    throw new GradleException("Invalid versionName '${versionInput}'; use a semantic version like 1.1.8 or v1.1.8.")
+}
+if (selectedVersion.major >= 1000 || selectedVersion.minor >= 1000 || selectedVersion.patch >= 1000) {
+    throw new GradleException("Version components must each be less than 1000 to calculate versionCode.")
+}
+def selectedVersionCode = (
+        selectedVersion.major * 1_000_000
+                + selectedVersion.minor * 1_000
+                + selectedVersion.patch
+                - 1_001_004
+)
+if (selectedVersionCode < 1 || selectedVersionCode > 2_100_000_000) {
+    throw new GradleException("The semantic version ${selectedVersion.name} produces an invalid Android versionCode.")
+}
+
 android {
     namespace 'com.fastwifi.technician'
     compileSdk 35
@@ -7,8 +54,8 @@ android {
         applicationId 'com.fastwifi.technician'
         minSdk 23
         targetSdk 35
-        versionCode 3
-        versionName '1.1.7'
+        versionCode selectedVersionCode
+        versionName selectedVersion.name
     }
 
     buildFeatures {
