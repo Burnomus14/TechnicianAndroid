@@ -2,6 +2,7 @@ package com.fastwifi.technician;
 
 import android.Manifest;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -18,6 +19,7 @@ import android.database.Cursor;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
@@ -30,6 +32,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.view.inputmethod.InputMethodManager;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -42,6 +45,8 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
@@ -51,7 +56,9 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.NotificationCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 
@@ -461,34 +468,16 @@ public class MainActivity extends AppCompatActivity {
             setStatus("No technicians available to search.", true);
             return;
         }
-        boolean light = "light".equals(appearance);
-        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
-        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+        SearchDialogViews search = createOneUiSearchDialog(
+                "Search Technician", "Search technicians...", "No technicians match your search.");
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, 0, new ArrayList<>(technicians)) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                return bindSearchResultRow(convertView, parent, getItem(position), null);
+            }
+        };
+        search.results.setAdapter(adapter);
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Search Technician");
-
-        final EditText input = new EditText(this);
-        input.setHint("Type technician name…");
-        input.setTextColor(fg);
-        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
-        int pad = dp(16);
-        input.setPadding(pad, dp(12), pad, dp(12));
-
-        final ListView list = new ListView(this);
-        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>(technicians));
-        list.setAdapter(adapter);
-
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(bg);
-        layout.addView(input);
-        layout.addView(list);
-        builder.setView(layout);
-
-        AlertDialog dialog = builder.setNegativeButton("Cancel", null).create();
-
-        input.addTextChangedListener(new TextWatcher() {
+        search.input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 adapter.getFilter().filter(s);
@@ -496,17 +485,188 @@ public class MainActivity extends AppCompatActivity {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        list.setOnItemClickListener((parent, view, position, id) -> {
+        search.results.setOnItemClickListener((parent, view, position, id) -> {
             String selected = adapter.getItem(position);
             if (selected != null) {
                 setTechnicianAdapter(selected);
                 setStatus("Selected technician: " + selected, false);
-                dialog.dismiss();
+                search.dialog.dismiss();
             }
         });
 
-        dialog.setOnShowListener(d -> styleDialog(dialog, true));
-        dialog.show();
+        showOneUiSearchDialog(search);
+    }
+
+    private SearchDialogViews createOneUiSearchDialog(String title, String hint, String emptyMessage) {
+        Dialog dialog = new Dialog(this);
+        View root = getLayoutInflater().inflate(R.layout.dialog_oneui_search, null, false);
+        dialog.setContentView(root);
+
+        TextView titleView = root.findViewById(R.id.searchTitle);
+        TextView sectionLabel = root.findViewById(R.id.searchSectionLabel);
+        TextView emptyView = root.findViewById(R.id.searchEmptyState);
+        EditText input = root.findViewById(R.id.searchInput);
+        ImageView searchIcon = root.findViewById(R.id.searchIcon);
+        ImageButton closeButton = root.findViewById(R.id.searchCloseButton);
+        ImageButton clearButton = root.findViewById(R.id.searchClearButton);
+        LinearLayout searchField = root.findViewById(R.id.searchField);
+        MaterialCardView resultsCard = root.findViewById(R.id.searchResultsCard);
+        ListView results = root.findViewById(R.id.searchResultsList);
+
+        int background = searchScreenBackgroundColor();
+        int foreground = dialogForegroundColor();
+        int secondary = dialogSecondaryColor();
+        root.setBackgroundColor(background);
+        titleView.setText(title);
+        titleView.setTextColor(foreground);
+        sectionLabel.setTextColor(secondary);
+        emptyView.setText(emptyMessage);
+        emptyView.setTextColor(secondary);
+        input.setHint(hint);
+        input.setTextColor(foreground);
+        input.setHintTextColor(secondary);
+        setSearchIconTint(searchIcon, secondary);
+        setSearchIconTint(closeButton, foreground);
+        setSearchIconTint(clearButton, secondary);
+
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(searchInputSurfaceColor());
+        pill.setCornerRadius(dp(999));
+        pill.setStroke(dp(1), searchBorderColor());
+        searchField.setBackground(pill);
+
+        resultsCard.setCardBackgroundColor(searchResultsSurfaceColor());
+        resultsCard.setStrokeColor(searchBorderColor());
+        resultsCard.setStrokeWidth(dp(1));
+        resultsCard.setRadius(dp(26));
+        resultsCard.setCardElevation(dp(2));
+        results.setBackgroundColor(Color.TRANSPARENT);
+        results.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        results.setDivider(new InsetDrawable(
+                new ColorDrawable(searchDividerColor()), dp(18), 0, dp(18), 0));
+        results.setDividerHeight(dp(1));
+        results.setEmptyView(emptyView);
+
+        closeButton.setOnClickListener(v -> dialog.dismiss());
+        clearButton.setOnClickListener(v -> {
+            input.setText("");
+            input.requestFocus();
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                clearButton.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        applySearchWindowInsets(dialog, root);
+        dialog.setCanceledOnTouchOutside(false);
+        input.requestFocus();
+        return new SearchDialogViews(dialog, input, results);
+    }
+
+    private void applySearchWindowInsets(Dialog dialog, View root) {
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        boolean light = "light".equals(appearance);
+        int background = searchScreenBackgroundColor();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(background);
+        window.setNavigationBarColor(background);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.getDecorView().setSystemUiVisibility(light
+                ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                : 0);
+
+        int baseLeft = root.getPaddingLeft();
+        int baseTop = root.getPaddingTop();
+        int baseRight = root.getPaddingRight();
+        int baseBottom = root.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(baseLeft + safe.left, baseTop + safe.top,
+                    baseRight + safe.right, baseBottom + Math.max(safe.bottom, ime.bottom));
+            return insets;
+        });
+    }
+
+    private void showOneUiSearchDialog(SearchDialogViews search) {
+        search.dialog.show();
+        Window window = search.dialog.getWindow();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+        ViewCompat.requestApplyInsets(search.dialog.findViewById(R.id.searchDialogRoot));
+        search.input.requestFocus();
+        search.input.post(() -> {
+            InputMethodManager keyboard =
+                    (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.showSoftInput(search.input, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void setSearchIconTint(ImageView image, int color) {
+        Drawable drawable = image.getDrawable();
+        if (drawable == null) return;
+        Drawable tinted = DrawableCompat.wrap(drawable).mutate();
+        DrawableCompat.setTint(tinted, color);
+        image.setImageDrawable(tinted);
+    }
+
+    private View bindSearchResultRow(View convertView, ViewGroup parent, String title, String subtitle) {
+        View row = convertView == null
+                ? getLayoutInflater().inflate(R.layout.row_oneui_search_result, parent, false)
+                : convertView;
+        TextView titleView = row.findViewById(R.id.searchResultTitle);
+        TextView subtitleView = row.findViewById(R.id.searchResultSubtitle);
+        TextView chevronView = row.findViewById(R.id.searchResultChevron);
+        titleView.setText(title == null ? "" : title);
+        titleView.setTextColor(dialogForegroundColor());
+        if (TextUtils.isEmpty(subtitle)) {
+            subtitleView.setVisibility(View.GONE);
+        } else {
+            subtitleView.setText(subtitle);
+            subtitleView.setTextColor(dialogSecondaryColor());
+            subtitleView.setVisibility(View.VISIBLE);
+        }
+        chevronView.setTextColor(dialogSecondaryColor());
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        row.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(30, 0, 122, 255)),
+                new ColorDrawable(Color.TRANSPARENT), mask));
+        return row;
+    }
+
+    private int searchScreenBackgroundColor() {
+        if ("light".equals(appearance)) return Color.rgb(246, 246, 248);
+        return "amoled".equals(appearance) ? Color.BLACK : Color.rgb(18, 19, 22);
+    }
+
+    private int searchInputSurfaceColor() {
+        if ("light".equals(appearance)) return Color.rgb(240, 241, 244);
+        return Color.rgb(22, 22, 24);
+    }
+
+    private int searchResultsSurfaceColor() {
+        if ("light".equals(appearance)) return Color.WHITE;
+        return "amoled".equals(appearance) ? Color.rgb(20, 20, 22) : Color.rgb(31, 32, 36);
+    }
+
+    private int searchBorderColor() {
+        if ("light".equals(appearance)) return Color.rgb(226, 228, 233);
+        return "amoled".equals(appearance) ? Color.rgb(44, 44, 46) : Color.rgb(48, 49, 53);
+    }
+
+    private int searchDividerColor() {
+        if ("light".equals(appearance)) return Color.rgb(229, 230, 234);
+        return "amoled".equals(appearance) ? Color.rgb(38, 38, 40) : Color.rgb(48, 49, 53);
     }
 
     private static String extractMpesaCode(String sms) {
@@ -830,48 +990,19 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        boolean light = "light".equals(appearance);
-        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(12, 12, 14) : Color.rgb(31, 32, 36);
-        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Search Plot (Auto-Selects Station)");
-
-        final EditText input = new EditText(this);
-        input.setHint("Type any plot or apartment name…");
-        input.setTextColor(fg);
-        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
-        int pad = dp(16);
-        input.setPadding(pad, dp(12), pad, dp(12));
-
-        final ListView list = new ListView(this);
-        final ArrayAdapter<PlotItem> adapter = new ArrayAdapter<PlotItem>(this, android.R.layout.simple_list_item_2, android.R.id.text1, allItems) {
+        SearchDialogViews search = createOneUiSearchDialog(
+                "Search Plot", "Search plots or apartments...", "No plots or apartments match your search.");
+        ArrayAdapter<PlotItem> adapter = new ArrayAdapter<PlotItem>(this, 0, allItems) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
-                View view = super.getView(position, convertView, parent);
-                TextView text1 = view.findViewById(android.R.id.text1);
-                TextView text2 = view.findViewById(android.R.id.text2);
                 PlotItem item = getItem(position);
-                if (item != null) {
-                    text1.setText(item.plot);
-                    text1.setTextColor(fg);
-                    text2.setText("Station: " + item.station);
-                    text2.setTextColor(light ? Color.DKGRAY : Color.LTGRAY);
-                }
-                return view;
+                return bindSearchResultRow(convertView, parent,
+                        item == null ? "" : item.plot,
+                        item == null ? null : "Station: " + item.station);
             }
         };
-        list.setAdapter(adapter);
+        search.results.setAdapter(adapter);
 
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(bg);
-        layout.addView(input);
-        layout.addView(list);
-        builder.setView(layout);
-
-        AlertDialog dialog = builder.setNegativeButton("Cancel", null).create();
-
-        input.addTextChangedListener(new TextWatcher() {
+        search.input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 adapter.getFilter().filter(s);
@@ -879,7 +1010,7 @@ public class MainActivity extends AppCompatActivity {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        list.setOnItemClickListener((parent, view, position, id) -> {
+        search.results.setOnItemClickListener((parent, view, position, id) -> {
             PlotItem selected = adapter.getItem(position);
             if (selected != null) {
                 selectedStation = selected.station;
@@ -887,12 +1018,23 @@ public class MainActivity extends AppCompatActivity {
                 updatePlotsForStation(selectedStation);
                 setPlotAdapter(selected.plot);
                 setStatus("Auto-selected station: " + selected.station + " -> Plot: " + selected.plot, false);
-                dialog.dismiss();
+                search.dialog.dismiss();
             }
         });
 
-        dialog.setOnShowListener(d -> styleDialog(dialog, true));
-        dialog.show();
+        showOneUiSearchDialog(search);
+    }
+
+    private static final class SearchDialogViews {
+        final Dialog dialog;
+        final EditText input;
+        final ListView results;
+
+        SearchDialogViews(Dialog dialog, EditText input, ListView results) {
+            this.dialog = dialog;
+            this.input = input;
+            this.results = results;
+        }
     }
 
     private static class PlotItem {
