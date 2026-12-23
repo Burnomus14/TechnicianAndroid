@@ -545,7 +545,10 @@
                                 android:id="@+id/settingsAlertSwitch"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:contentDescription="Update alerts" />
+                                android:contentDescription="Update alerts"
+                                android:textOn=""
+                                android:textOff=""
+                                app:showText="false" />
                         </LinearLayout>
 
                         <com.google.android.material.button.MaterialButton

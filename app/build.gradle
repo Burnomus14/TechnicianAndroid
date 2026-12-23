@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' }
 
-def fallbackVersionName = '1.1.8'
+def fallbackVersionName = '1.1.9'
 def parseReleaseVersion = { String value ->
     String normalized = value.trim().replaceFirst('(?i)^v+', '')
     def matcher = normalized =~ /^(\d+)\.(\d+)\.(\d+)$/

@@ -285,6 +285,11 @@ public class MainActivity extends AppCompatActivity {
         navSettings.setOnClickListener(v -> showFloatingPage("settings"));
         findViewById(R.id.settingsAppearanceButton).setOnClickListener(v -> showAppearanceSelector());
         MaterialSwitch alertSwitch = findViewById(R.id.settingsAlertSwitch);
+        if (alertSwitch != null) {
+            alertSwitch.setTextOn("");
+            alertSwitch.setTextOff("");
+            alertSwitch.setShowText(false);
+        }
         alertSwitch.setOnCheckedChangeListener((button, enabled) -> {
             if (updatingAlertSwitch) return;
             getPreferences(0).edit().putBoolean("auto_update_alerts", enabled).apply();
@@ -2049,6 +2054,9 @@ public class MainActivity extends AppCompatActivity {
     private void styleUpdateAlertsSwitch(boolean light) {
         MaterialSwitch alertSwitch = findViewById(R.id.settingsAlertSwitch);
         if (alertSwitch == null) return;
+        alertSwitch.setTextOn("");
+        alertSwitch.setTextOff("");
+        alertSwitch.setShowText(false);
         int offTrack = light ? Color.rgb(209, 209, 214) : Color.rgb(58, 58, 60);
         int[][] states = {
                 {android.R.attr.state_checked},
