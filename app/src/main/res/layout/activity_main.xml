@@ -138,6 +138,15 @@
                         android:text="Saved payments waiting to sync: 0"
                         android:textColor="?android:attr/textColorSecondary"
                         android:textSize="13sp" />
+
+                    <TextView
+                        android:id="@+id/messageStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Ready."
+                        android:textColor="?android:attr/textColorSecondary"
+                        android:textSize="13sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -171,7 +180,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
                         android:layout_marginBottom="16dp"
-                        android:text="Choose station &amp; plot, paste M-Pesa message, and submit."
+                        android:text="Choose station &amp; plot, paste M-Pesa message, and select technician."
                         android:textColor="?android:attr/textColorSecondary"
                         android:textSize="13sp" />
 
@@ -192,7 +201,7 @@
                         android:layout_marginBottom="14dp"
                         android:background="@android:drawable/btn_dropdown" />
 
-                    <!-- Plot Header & Add Button -->
+                    <!-- Plot Header & Buttons -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -210,15 +219,31 @@
                             android:textSize="13sp" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/plotSearchButton"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginEnd="6dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="Search Plot"
+                            android:textSize="12sp"
+                            app:cornerRadius="18dp"
+                            app:icon="@drawable/ic_search_24"
+                            app:iconSize="16dp" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/addPlotButton"
                             style="?attr/materialButtonOutlinedStyle"
                             android:layout_width="wrap_content"
                             android:layout_height="36dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
-                            android:text="+ Add Plot"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:text="+ Add"
                             android:textSize="12sp"
                             app:cornerRadius="18dp"
                             app:icon="@drawable/ic_add_24"
@@ -267,29 +292,63 @@
                         app:cornerRadius="16dp"
                         app:icon="@drawable/ic_content_paste_24" />
 
-                    <!-- Technician Name Input -->
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/technicianInputLayout"
-                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                    <!-- Technician Header & Buttons -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="16dp"
-                        app:boxCornerRadiusBottomEnd="16dp"
-                        app:boxCornerRadiusBottomStart="16dp"
-                        app:boxCornerRadiusTopEnd="16dp"
-                        app:boxCornerRadiusTopStart="16dp"
-                        android:hint="Technician Name">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:layout_marginBottom="4dp">
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/technicianInput"
-                            android:layout_width="match_parent"
+                        <TextView
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:inputType="textPersonName"
-                            android:singleLine="true"
-                            android:textSize="14sp" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_weight="1"
+                            android:fontFamily="sans-serif-medium"
+                            android:text="Technician Name"
+                            android:textColor="?android:attr/textColorPrimary"
+                            android:textSize="13sp" />
 
-                    <!-- Save & Sync Buttons -->
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/technicianSearchButton"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginEnd="6dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="Search"
+                            android:textSize="12sp"
+                            app:cornerRadius="18dp"
+                            app:icon="@drawable/ic_search_24"
+                            app:iconSize="16dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/addTechnicianButton"
+                            style="?attr/materialButtonOutlinedStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:text="+ Add"
+                            android:textSize="12sp"
+                            app:cornerRadius="18dp"
+                            app:icon="@drawable/ic_add_24"
+                            app:iconSize="16dp" />
+                    </LinearLayout>
+
+                    <Spinner
+                        android:id="@+id/technicianSpinner"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginBottom="16dp"
+                        android:background="@android:drawable/btn_dropdown" />
+
+                    <!-- Save & Sync & History Buttons -->
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/saveButton"
                         android:layout_width="match_parent"
@@ -304,54 +363,20 @@
                         style="?attr/materialButtonOutlinedStyle"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
+                        android:layout_marginBottom="10dp"
                         android:text="Sync Saved Payments"
                         android:textSize="14sp"
                         app:cornerRadius="24dp" />
 
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Status & Updater Card -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/installationCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:cardCornerRadius="24dp"
-                app:cardElevation="0dp"
-                app:strokeWidth="1dp"
-                app:strokeColor="?attr/colorControlNormal">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="18dp">
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="Status &amp; System"
-                        android:textColor="?android:attr/textColorPrimary"
-                        android:textSize="17sp" />
-
-                    <TextView
-                        android:id="@+id/messageStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:layout_marginBottom="14dp"
-                        android:text="Ready."
-                        android:textColor="?android:attr/textColorSecondary"
-                        android:textSize="13sp" />
-
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/checkUpdateButton"
+                        android:id="@+id/historyButton"
                         style="?attr/materialButtonOutlinedStyle"
                         android:layout_width="match_parent"
                         android:layout_height="46dp"
-                        android:text="Check for App Update"
+                        android:text="View Recent History"
+                        android:textSize="14sp"
                         app:cornerRadius="23dp" />
+
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

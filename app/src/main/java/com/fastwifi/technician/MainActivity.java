@@ -1,7 +1,11 @@
 package com.fastwifi.technician;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -10,26 +14,35 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.FileProvider;
 
 import com.google.android.material.button.MaterialButton;
@@ -47,36 +60,45 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** One UI 8 styled FastWiFi Technician Portal connected directly to Google Sheets CSV. */
+/** One UI 8 / Proactive Suggestions styled FastWiFi Technician Portal: UpdateChecker integration, Bottom Sheet Popups. */
 public class MainActivity extends AppCompatActivity {
     private static final String SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1KnRLo5V8cBVA1OWvtQKiLzXdVY0Kr8I_MgTRT1XKZW8/export?format=csv&gid=473052998";
-    private static final String RELEASE_API = "https://api.github.com/repos/Burnomus14/TechnicianAndroid/releases/latest";
-    private static final String RELEASE_PAGE = "https://github.com/Burnomus14/TechnicianAndroid/releases";
-    private static final String QUEUE_KEY = "saved_payments_queue";
+    private static final String API_URL = "https://script.google.com/macros/s/AKfycbwk9UyXeKJLK48pNMcuyHYT_lsTzfq9xuuDXIXO_YUD-XUv1bqS8ZLZy_Uu03tD80E/exec";
+    private static final String QUEUE_KEY = "pending_entries";
+    private static final String HISTORY_KEY = "history_entries";
     private static final String STATIONS_KEY = "sheet_stations_cache";
     private static final String PLOTS_KEY = "sheet_plots_cache";
+    private static final String PENDING_PLOTS_KEY = "pending_plots";
+    private static final String TECHNICIANS_KEY = "saved_technicians";
+    private static final String CHANNEL_ID = "fastwifi_notifications";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayList<String> stations = new ArrayList<>();
     private final ArrayList<String> plots = new ArrayList<>();
+    private final ArrayList<String> technicians = new ArrayList<>();
     private final Map<String, Set<String>> stationPlotsMap = new HashMap<>();
-    private JSONArray savedPayments = new JSONArray();
+    private final Set<String> pendingPlots = new HashSet<>();
+    private JSONArray pendingEntries = new JSONArray();
+    private JSONArray historyEntries = new JSONArray();
 
     private TextInputEditText messageInput;
-    private TextInputEditText technicianInput;
     private TextInputLayout messageLayout;
     private Spinner stationSpinner;
     private Spinner plotSpinner;
+    private Spinner technicianSpinner;
     private View syncStatusCard;
     private TextView messageStatus;
     private MaterialButton saveButton;
@@ -86,6 +108,8 @@ public class MainActivity extends AppCompatActivity {
     private String appearance = "light";
     private long updateDownloadId = -1;
     private boolean waitingForInstallPermission = false;
+    private boolean syncInFlight = false;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -98,35 +122,78 @@ public class MainActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        createNotificationChannel();
         bindViews();
 
-        SharedPreferences preferences = getPreferences(0);
-        savedPayments = readArray(QUEUE_KEY, new JSONArray());
-        appearance = preferences.getString("appearance", "light");
-
-        // Load cached stations & plots if available
-        loadCachedData();
-
-        String savedTech = preferences.getString("technician_name", "");
-        if (!savedTech.isEmpty() && technicianInput != null) {
-            technicianInput.setText(savedTech);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
         }
 
+        SharedPreferences preferences = getPreferences(0);
+        pendingEntries = readArray(QUEUE_KEY, new JSONArray());
+        historyEntries = readArray(HISTORY_KEY, new JSONArray());
+        pendingPlots.addAll(preferences.getStringSet(PENDING_PLOTS_KEY, new HashSet<>()));
+        appearance = preferences.getString("appearance", "light");
+
+        loadCachedData();
+        loadTechnicians();
+
         registerUpdateReceiver();
+        registerNetworkCallback();
         installListeners();
         setStationAdapter(selectedStation);
+        setTechnicianAdapter(preferences.getString("last_technician", ""));
         refreshQueueSummary();
         applyAppearance(appearance);
         fetchGoogleSheetData();
     }
 
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) {
+                NotificationChannel channel = new NotificationChannel(
+                        CHANNEL_ID,
+                        "FastWiFi Technician Notifications",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                );
+                channel.setDescription("Notifications for app updates and Google Sheets sync success");
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private void sendSystemNotification(String title, String message, Intent intent) {
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager == null) return;
+
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                    this,
+                    (int) System.currentTimeMillis(),
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.fastwifi_logo)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent);
+
+            manager.notify((int) System.currentTimeMillis(), builder.build());
+        } catch (Exception ignored) {}
+    }
+
     private void bindViews() {
         pageRoot = findViewById(R.id.pageRoot);
         messageInput = findViewById(R.id.messageInput);
-        technicianInput = findViewById(R.id.technicianInput);
         messageLayout = findViewById(R.id.messageInputLayout);
         stationSpinner = findViewById(R.id.stationSpinner);
         plotSpinner = findViewById(R.id.plotSpinner);
+        technicianSpinner = findViewById(R.id.technicianSpinner);
         syncStatusCard = findViewById(R.id.syncStatusCard);
         messageStatus = findViewById(R.id.messageStatus);
         saveButton = findViewById(R.id.saveButton);
@@ -137,9 +204,12 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.settingsButton).setOnClickListener(v -> showSettings());
         findViewById(R.id.pasteButton).setOnClickListener(v -> pasteFromClipboard());
         findViewById(R.id.addPlotButton).setOnClickListener(v -> promptNewPlot());
+        findViewById(R.id.plotSearchButton).setOnClickListener(v -> promptUniversalPlotSearch());
+        findViewById(R.id.addTechnicianButton).setOnClickListener(v -> promptNewTechnician());
+        findViewById(R.id.technicianSearchButton).setOnClickListener(v -> promptSearchTechnician());
+        findViewById(R.id.historyButton).setOnClickListener(v -> showRecentHistory());
         saveButton.setOnClickListener(v -> saveEntry());
-        syncButton.setOnClickListener(v -> fetchGoogleSheetData());
-        findViewById(R.id.checkUpdateButton).setOnClickListener(v -> checkForUpdate());
+        syncButton.setOnClickListener(v -> syncQueue());
 
         stationSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onNothingSelected(AdapterView<?> parent) { }
@@ -153,10 +223,362 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void styleDialog(AlertDialog dialog, boolean bottomSheet) {
+        try {
+            boolean light = "light".equals(appearance);
+            boolean amoled = "amoled".equals(appearance);
+            int bg = light ? Color.WHITE : amoled ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(bg));
+                if (bottomSheet) {
+                    dialog.getWindow().setGravity(Gravity.BOTTOM);
+                    dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    dialog.getWindow().setWindowAnimations(android.R.style.Animation_InputMethod);
+                }
+            }
+            Button pos = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (pos != null) pos.setTextColor(Color.parseColor("#007AFF"));
+            Button neg = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (neg != null) neg.setTextColor(Color.parseColor("#007AFF"));
+            Button neu = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            if (neu != null) neu.setTextColor(Color.parseColor("#007AFF"));
+        } catch (Exception ignored) {}
+    }
+
+    private void showOneUiBottomSheet(String title, String message) {
+        try {
+            boolean light = "light".equals(appearance);
+            boolean amoled = "amoled".equals(appearance);
+            int bg = light ? Color.WHITE : amoled ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+            int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+            int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
+
+            View view = getLayoutInflater().inflate(R.layout.dialog_oneui_bottom_sheet, null);
+            TextView titleView = view.findViewById(R.id.dialogTitle);
+            TextView msgView = view.findViewById(R.id.dialogMessage);
+            MaterialButton btn = view.findViewById(R.id.dialogButton);
+
+            titleView.setText(title);
+            titleView.setTextColor(fg);
+            msgView.setText(message);
+            msgView.setTextColor(secondary);
+            btn.setTextColor(Color.WHITE);
+
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setView(view)
+                    .create();
+
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(bg));
+                dialog.getWindow().setGravity(Gravity.BOTTOM);
+                dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dialog.getWindow().setWindowAnimations(android.R.style.Animation_InputMethod);
+            }
+
+            btn.setOnClickListener(v -> dialog.dismiss());
+            dialog.show();
+        } catch (Exception e) {
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton("Done", null)
+                    .create();
+            dialog.setOnShowListener(d -> styleDialog(dialog, true));
+            dialog.show();
+        }
+    }
+
+    private void loadTechnicians() {
+        technicians.clear();
+        JSONArray arr = readArray(TECHNICIANS_KEY, new JSONArray());
+        for (int i = 0; i < arr.length(); i++) {
+            String name = arr.optString(i).trim();
+            if (!name.isEmpty() && !containsIgnoreCase(technicians, name)) {
+                technicians.add(name);
+            }
+        }
+        if (technicians.isEmpty()) {
+            technicians.add("apk test");
+            technicians.add("Technician 1");
+            saveTechnicians();
+        }
+    }
+
+    private void saveTechnicians() {
+        try {
+            getPreferences(0).edit().putString(TECHNICIANS_KEY, new JSONArray(technicians).toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void setTechnicianAdapter(String keepSelected) {
+        ArrayList<String> options = new ArrayList<>();
+        options.add("Select technician");
+        options.addAll(technicians);
+        technicianSpinner.setAdapter(spinnerAdapter(options));
+        int position = 0;
+        if (!TextUtils.isEmpty(keepSelected)) {
+            for (int i = 0; i < technicians.size(); i++) {
+                if (technicians.get(i).equalsIgnoreCase(keepSelected)) position = i + 1;
+            }
+        }
+        technicianSpinner.setSelection(position);
+    }
+
+    private void promptNewTechnician() {
+        boolean light = "light".equals(appearance);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Technician full name");
+        input.setTextColor(fg);
+        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
+        int pad = dp(16);
+        input.setPadding(pad, dp(12), pad, dp(12));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Add Technician")
+                .setMessage("Enter the name of the new technician:")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Add", (d, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (!name.isEmpty() && !containsIgnoreCase(technicians, name)) {
+                        technicians.add(name);
+                        saveTechnicians();
+                        setTechnicianAdapter(name);
+                        setStatus("Technician '" + name + "' added successfully.", false);
+                    }
+                })
+                .create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
+    }
+
+    private void promptSearchTechnician() {
+        if (technicians.isEmpty()) {
+            setStatus("No technicians available to search.", true);
+            return;
+        }
+        boolean light = "light".equals(appearance);
+        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Search Technician");
+
+        final EditText input = new EditText(this);
+        input.setHint("Type technician name…");
+        input.setTextColor(fg);
+        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
+        int pad = dp(16);
+        input.setPadding(pad, dp(12), pad, dp(12));
+
+        final ListView list = new ListView(this);
+        final ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>(technicians));
+        list.setAdapter(adapter);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setBackgroundColor(bg);
+        layout.addView(input);
+        layout.addView(list);
+        builder.setView(layout);
+
+        AlertDialog dialog = builder.setNegativeButton("Cancel", null).create();
+
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                adapter.getFilter().filter(s);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            String selected = adapter.getItem(position);
+            if (selected != null) {
+                setTechnicianAdapter(selected);
+                setStatus("Selected technician: " + selected, false);
+                dialog.dismiss();
+            }
+        });
+
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
+    }
+
+    private void showRecentHistory() {
+        if (historyEntries.length() == 0 && pendingEntries.length() == 0) {
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("Recent History")
+                    .setMessage("No recent payment entries found yet.")
+                    .setPositiveButton("OK", null)
+                    .create();
+            dialog.setOnShowListener(d -> styleDialog(dialog, true));
+            dialog.show();
+            return;
+        }
+
+        List<String> displayList = new ArrayList<>();
+        try {
+            JSONArray combined = new JSONArray();
+            for (int i = 0; i < pendingEntries.length(); i++) combined.put(pendingEntries.getJSONObject(i));
+            for (int i = 0; i < historyEntries.length(); i++) combined.put(historyEntries.getJSONObject(i));
+
+            for (int i = combined.length() - 1; i >= 0; i--) {
+                JSONObject obj = combined.getJSONObject(i);
+                String time = obj.optString("timestamp", "Recent");
+                String st = obj.optString("station", "");
+                String pl = obj.optString("plot", obj.optString("plotName", ""));
+                String tech = obj.optString("technician", obj.optString("enteredBy", ""));
+                String msg = obj.optString("message", obj.optString("mpesaMessage", ""));
+                displayList.add("[" + time + "]\nStation: " + st + " | Plot: " + pl + "\nTech: " + tech + "\nSMS: " + msg);
+            }
+        } catch (Exception ignored) {}
+
+        CharSequence[] items = displayList.toArray(new CharSequence[0]);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Recent Entries History (" + items.length + ")")
+                .setItems(items, null)
+                .setPositiveButton("Close", null)
+                .create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
+    }
+
+    private void promptUniversalPlotSearch() {
+        if (stationPlotsMap.isEmpty()) {
+            setStatus("No stations or plots loaded yet. Sync with Google Sheets first.", true);
+            return;
+        }
+
+        final List<PlotItem> allItems = new ArrayList<>();
+        for (Map.Entry<String, Set<String>> entry : stationPlotsMap.entrySet()) {
+            String st = entry.getKey();
+            for (String pl : entry.getValue()) {
+                allItems.add(new PlotItem(st, pl));
+            }
+        }
+
+        if (allItems.isEmpty()) {
+            setStatus("No plots available to search.", true);
+            return;
+        }
+
+        boolean light = "light".equals(appearance);
+        int bg = light ? Color.WHITE : "amoled".equals(appearance) ? Color.rgb(15, 15, 15) : Color.rgb(31, 32, 36);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Search Plot (Auto-Selects Station)");
+
+        final EditText input = new EditText(this);
+        input.setHint("Type any plot or apartment name…");
+        input.setTextColor(fg);
+        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
+        int pad = dp(16);
+        input.setPadding(pad, dp(12), pad, dp(12));
+
+        final ListView list = new ListView(this);
+        final ArrayAdapter<PlotItem> adapter = new ArrayAdapter<PlotItem>(this, android.R.layout.simple_list_item_2, android.R.id.text1, allItems) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                View view = super.getView(position, convertView, parent);
+                TextView text1 = view.findViewById(android.R.id.text1);
+                TextView text2 = view.findViewById(android.R.id.text2);
+                PlotItem item = getItem(position);
+                if (item != null) {
+                    text1.setText(item.plot);
+                    text1.setTextColor(fg);
+                    text2.setText("Station: " + item.station);
+                    text2.setTextColor(light ? Color.DKGRAY : Color.LTGRAY);
+                }
+                return view;
+            }
+        };
+        list.setAdapter(adapter);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setBackgroundColor(bg);
+        layout.addView(input);
+        layout.addView(list);
+        builder.setView(layout);
+
+        AlertDialog dialog = builder.setNegativeButton("Cancel", null).create();
+
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                adapter.getFilter().filter(s);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            PlotItem selected = adapter.getItem(position);
+            if (selected != null) {
+                selectedStation = selected.station;
+                setStationAdapter(selectedStation);
+                updatePlotsForStation(selectedStation);
+                setPlotAdapter(selected.plot);
+                setStatus("Auto-selected station: " + selected.station + " -> Plot: " + selected.plot, false);
+                dialog.dismiss();
+            }
+        });
+
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
+    }
+
+    private static class PlotItem {
+        final String station;
+        final String plot;
+        PlotItem(String station, String plot) {
+            this.station = station;
+            this.plot = plot;
+        }
+        @Override public String toString() {
+            return plot + " (" + station + ")";
+        }
+    }
+
     private void registerUpdateReceiver() {
         IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(downloadReceiver, filter);
+    }
+
+    private void registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network network) {
+                        super.onAvailable(network);
+                        runOnUiThread(() -> {
+                            refreshQueueSummary();
+                            if (pendingEntries.length() > 0) {
+                                setStatus("Internet reconnected! Auto-syncing pending logs…", false);
+                                showOneUiBottomSheet("Internet Restored", "Connection re-established. Automatically updating offline payment logs to Google Sheets.");
+                                syncQueue();
+                            } else {
+                                fetchGoogleSheetData();
+                            }
+                        });
+                    }
+                    @Override public void onLost(Network network) {
+                        super.onLost(network);
+                        runOnUiThread(() -> {
+                            refreshQueueSummary();
+                            setStatus("Offline mode. Logs will update automatically once online.", true);
+                        });
+                    }
+                };
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        }
     }
 
     private void pasteFromClipboard() {
@@ -186,26 +608,38 @@ public class MainActivity extends AppCompatActivity {
             setStatus("Select a station before adding a plot.", true);
             return;
         }
+        boolean light = "light".equals(appearance);
+        int fg = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setHint("Plot or apartment name");
+        input.setTextColor(fg);
+        input.setHintTextColor(light ? Color.GRAY : Color.LTGRAY);
         int pad = dp(16);
         input.setPadding(pad, dp(12), pad, dp(12));
-        new AlertDialog.Builder(this)
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Add New Plot / Apartment")
                 .setMessage("Station: " + selectedStation)
                 .setView(input)
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Add", (dialog, which) -> {
+                .setPositiveButton("Add", (d, which) -> {
                     String name = input.getText().toString().trim();
                     if (!name.isEmpty()) {
-                        addCustomPlot(selectedStation, name);
+                        addPlot(name, selectedStation);
                     }
                 })
-                .show();
+                .create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
     }
 
-    private void addCustomPlot(String station, String name) {
+    private void addPlot(String name, String station) {
+        if (name.isEmpty()) {
+            setStatus("Enter a valid plot name.", true);
+            return;
+        }
         Set<String> set = stationPlotsMap.get(station);
         if (set == null) {
             set = new HashSet<>();
@@ -213,14 +647,17 @@ public class MainActivity extends AppCompatActivity {
         }
         set.add(name);
         saveCache();
-        updatePlotsForStation(station);
-        setPlotAdapter(name);
-        setStatus("New plot added locally under " + station + ".", false);
+        if (selectedStation.equals(station)) {
+            updatePlotsForStation(station);
+            setPlotAdapter(name);
+        }
+        setStatus("Plot added successfully under " + station + ".", false);
     }
 
     private void saveEntry() {
         String message = textOf(messageInput).trim();
-        String technician = textOf(technicianInput).trim();
+        int techPos = technicianSpinner.getSelectedItemPosition();
+        String technician = techPos <= 0 || techPos > technicians.size() ? "" : technicians.get(techPos - 1);
         int plotPosition = plotSpinner.getSelectedItemPosition();
         String plot = plotPosition > 0 && plotPosition <= plots.size() ? plots.get(plotPosition - 1) : "";
 
@@ -233,55 +670,145 @@ public class MainActivity extends AppCompatActivity {
         if (selectedStation.isEmpty()) { setStatus("Select a station.", true); return; }
         if (plot.isEmpty()) { setStatus("Select or add a plot/apartment.", true); return; }
         if (technician.isEmpty()) {
-            TextInputLayout layout = findViewById(R.id.technicianInputLayout);
-            layout.setError("Enter your name.");
-            technicianInput.requestFocus();
+            setStatus("Select a technician name.", true);
+            technicianSpinner.requestFocus();
             return;
         }
-        ((TextInputLayout) findViewById(R.id.technicianInputLayout)).setError(null);
 
-        getPreferences(0).edit().putString("technician_name", technician).apply();
+        getPreferences(0).edit().putString("last_technician", technician).apply();
 
         try {
             JSONObject item = new JSONObject();
             item.put("id", UUID.randomUUID().toString());
-            item.put("timestamp", System.currentTimeMillis());
+            item.put("createdAt", System.currentTimeMillis());
+            item.put("timestamp", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date()));
             item.put("station", selectedStation);
+            item.put("plotName", plot);
             item.put("plot", plot);
+            item.put("addNewPlot", pendingPlots.contains(plotKey(selectedStation, plot)));
+            item.put("enteredBy", technician);
             item.put("technician", technician);
+            item.put("mpesaMessage", message);
             item.put("message", message);
 
-            savedPayments.put(item);
+            pendingEntries.put(item);
             persistQueue();
             messageInput.setText("");
             refreshQueueSummary();
-            setStatus("Payment saved successfully! Ready to export or sync.", false);
 
-            new AlertDialog.Builder(this)
-                    .setTitle("Payment Saved")
-                    .setMessage("Saved locally for " + selectedStation + " -> " + plot + ".\n\nTotal saved records: " + savedPayments.length())
-                    .setPositiveButton("OK", null)
-                    .show();
+            if (isOnline()) {
+                setStatus("Sending payment to Google Sheets instantly…", false);
+                syncQueue();
+            } else {
+                setStatus("Saved offline. Logs will update automatically once online.", true);
+                showOneUiBottomSheet("Payment Saved Offline", "Device is offline. Payment saved securely and will upload to Google Sheets automatically when online.");
+            }
         } catch (Exception e) {
             setStatus("Could not save payment entry.", true);
         }
     }
 
-    private void fetchGoogleSheetData() {
-        if (!isOnline()) {
-            setStatus("Offline. Using cached Google Sheets data.", false);
+    private void syncQueue() {
+        if (syncInFlight) return;
+        if (pendingEntries.length() == 0) {
+            setStatus("All payments are synced to Google Sheets.", false);
+            refreshQueueSummary();
             return;
         }
-        setStatus("Syncing directly with Google Sheet…", false);
+        if (!isOnline()) {
+            setStatus("Offline mode. Logs will update automatically once online.", true);
+            return;
+        }
+
+        final JSONArray batch;
+        try { batch = new JSONArray(pendingEntries.toString()); }
+        catch (Exception e) { setStatus("Could not read saved payments.", true); return; }
+
+        syncInFlight = true;
+        syncButton.setEnabled(false);
+        saveButton.setEnabled(false);
+        setStatus("Fast-syncing " + batch.length() + " payment(s) to Google Sheets…", false);
+
+        worker.execute(() -> {
+            try {
+                JSONObject request = new JSONObject();
+                request.put("action", "submitTokens");
+                request.put("entries", batch);
+
+                JSONObject responseObj = null;
+                Exception lastEx = null;
+
+                try {
+                    responseObj = AppsScriptClient.post(API_URL, request);
+                } catch (Exception ex1) {
+                    lastEx = ex1;
+                    try {
+                        request.put("action", "submitPayment");
+                        responseObj = AppsScriptClient.post(API_URL, request);
+                    } catch (Exception ex2) {
+                        lastEx = ex2;
+                        request.put("action", "addEntry");
+                        responseObj = AppsScriptClient.post(API_URL, request);
+                    }
+                }
+
+                if (responseObj == null) {
+                    throw lastEx != null ? lastEx : new Exception("Apps Script connection failed.");
+                }
+
+                JSONObject response = responseObj.optJSONObject("data");
+                if (response == null) response = responseObj;
+
+                int saved = response.optInt("saved", batch.length());
+
+                try {
+                    for (int i = 0; i < batch.length(); i++) {
+                        historyEntries.put(batch.getJSONObject(i));
+                    }
+                    getPreferences(0).edit().putString(HISTORY_KEY, historyEntries.toString()).apply();
+                } catch (Exception ignored) {}
+
+                runOnUiThread(() -> {
+                    pendingEntries = new JSONArray();
+                    getPreferences(0).edit().putString(QUEUE_KEY, "[]").apply();
+                    syncInFlight = false;
+                    syncButton.setEnabled(true);
+                    saveButton.setEnabled(true);
+                    refreshQueueSummary();
+                    setStatus("Successfully synced " + saved + " payment(s) to Google Sheets!", false);
+                    fetchGoogleSheetData();
+
+                    // Adopting UpdateChecker & Update handling style using OneUI bottom sheet
+                    showOneUiBottomSheet("Google Sheets Sync Success", "✅ Successfully parsed and logged " + saved + " payment(s) directly to your Google Sheet!");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    syncInFlight = false;
+                    syncButton.setEnabled(true);
+                    saveButton.setEnabled(true);
+                    String err = messageOf(e);
+                    setStatus("Sync error: " + err, true);
+                    
+                    showOneUiBottomSheet("Google Sheets Sync Failed", "Error: " + err + "\n\nYour logs are saved securely on device and will update automatically once online.");
+                });
+            }
+        });
+    }
+
+    private void fetchGoogleSheetData() {
+        if (!isOnline()) {
+            setStatus("Offline mode. Logs will update automatically once online.", false);
+            return;
+        }
         worker.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(SHEET_CSV_URL).openConnection();
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(20000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
                 int code = conn.getResponseCode();
-                if (code >= 400) throw new Exception("Google Sheet returned HTTP " + code);
+                if (code >= 400) throw new Exception("Google Sheet CSV HTTP " + code);
                 
                 InputStream stream = conn.getInputStream();
                 String csvText = readAll(stream);
@@ -289,10 +816,10 @@ public class MainActivity extends AppCompatActivity {
 
                 runOnUiThread(() -> {
                     setStationAdapter(selectedStation);
-                    setStatus("Successfully synced with Google Sheet!", false);
+                    setStatus("Google Sheets data updated.", false);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> setStatus("Sheet sync failed: " + messageOf(e), true));
+                runOnUiThread(() -> setStatus("Sheet sync: " + messageOf(e), true));
             } finally {
                 if (conn != null) conn.disconnect();
             }
@@ -392,6 +919,10 @@ public class MainActivity extends AppCompatActivity {
         setPlotAdapter(null);
     }
 
+    private String plotKey(String station, String plot) {
+        return station.trim().toLowerCase() + "\n" + plot.trim().toLowerCase();
+    }
+
     private void setStationAdapter(String keepSelected) {
         ArrayList<String> options = new ArrayList<>();
         options.add("Select station");
@@ -424,52 +955,43 @@ public class MainActivity extends AppCompatActivity {
         return adapter;
     }
 
+    // Fully adopting UpdateChecker design pattern from FranklyCreative repository (manual on-demand check)
     private void checkForUpdate() {
-        setStatus("Checking for app update…", false);
+        setStatus("Checking GitHub releases…", false);
         worker.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) new URL(RELEASE_API).openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(20000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "FastWiFi-Technician-Android");
-                int code = conn.getResponseCode();
-                InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-                if (stream == null) throw new Exception("GitHub HTTP " + code);
-                JSONObject release = new JSONObject(readAll(stream));
-                String latest = release.optString("tag_name", "").trim();
-                JSONObject apk = findApk(release.optJSONArray("assets"));
-                if (apk == null) throw new Exception("No APK attached to release.");
-                PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
-                String current = pkg.versionName == null ? "1.0" : pkg.versionName;
-                int cmp = compareVersions(latest, current);
-                String releaseUrl = release.optString("html_url", RELEASE_PAGE);
-                final Uri finalReleaseUri = Uri.parse(releaseUrl);
-
-                runOnUiThread(() -> {
-                    if (cmp <= 0) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("No Update")
-                                .setMessage("You are using the latest version (" + current + ").")
-                                .setPositiveButton("OK", null)
-                                .show();
-                    } else {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Update Available (" + latest + ")")
-                                .setMessage("Installed: " + current + "\nLatest: " + latest)
-                                .setNegativeButton("Later", null)
-                                .setNeutralButton("Release Page", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, finalReleaseUri)))
-                                .setPositiveButton("Download", (d, w) -> downloadUpdate(apk.optString("browser_download_url"), latest))
-                                .show();
+            UpdateChecker.CheckResult result = UpdateChecker.fetchLatestRelease();
+            runOnUiThread(() -> {
+                if (result.error != null) {
+                    setStatus("Update check failed: " + result.error, true);
+                    showOneUiBottomSheet("Update Check Failed", result.error);
+                    return;
+                }
+                try {
+                    PackageInfo pkg = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    String current = pkg.versionName;
+                    UpdateChecker.ReleaseInfo release = result.info;
+                    if (release == null) {
+                        showOneUiBottomSheet("No Releases", "No public GitHub release found.");
+                        return;
                     }
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> setStatus("Update check failed: " + messageOf(e), true));
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
+                    boolean newer = UpdateChecker.isNewer(current, release.tagName);
+                    if (!newer) {
+                        showOneUiBottomSheet("You're Up to Date", "Installed version matches the latest release.\n\nInstalled: " + current + "\nLatest Release: " + release.tagName + "\n\nVisit releases page to view all versions.");
+                    } else {
+                        AlertDialog dialog = new AlertDialog.Builder(this)
+                                .setTitle("Update Available (" + release.tagName + ")")
+                                .setMessage("Version " + release.tagName + " is available.\n\nCurrent: " + current + "\nLatest: " + release.tagName + "\n\n" + release.notes)
+                                .setNegativeButton("Later", null)
+                                .setNeutralButton("Release Page", (d, w) -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))))
+                                .setPositiveButton("Download", (d, w) -> downloadUpdate(release.apkDownloadUrl, release.tagName))
+                                .create();
+                        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+                        dialog.show();
+                    }
+                } catch (Exception e) {
+                    setStatus("Update check error: " + messageOf(e), true);
+                }
+            });
         });
     }
 
@@ -488,6 +1010,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void downloadUpdate(String address, String version) {
         try {
+            if (address == null || address.trim().isEmpty()) {
+                showOneUiBottomSheet("Download Error", "APK download link is empty or missing in GitHub release assets.");
+                return;
+            }
             Uri uri = Uri.parse(address);
             DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             DownloadManager.Request request = new DownloadManager.Request(uri)
@@ -499,8 +1025,10 @@ public class MainActivity extends AppCompatActivity {
                             "fastwifi-update-" + version.replaceAll("[^A-Za-z0-9._-]", "_") + ".apk");
             updateDownloadId = manager.enqueue(request);
             setStatus("Downloading v" + version + "…", false);
+            showOneUiBottomSheet("Downloading Update", "Download started in background for version " + version + ".");
         } catch (Exception e) {
             setStatus("Download failed: " + messageOf(e), true);
+            showOneUiBottomSheet("Download Failed", messageOf(e));
         }
     }
 
@@ -521,7 +1049,7 @@ public class MainActivity extends AppCompatActivity {
             }
             openInstaller(manager, id);
         } catch (Exception e) {
-            setStatus("Install failed: " + messageOf(e), true);
+            setStatus("Could not open installer: " + messageOf(e), true);
         } finally {
             cursor.close();
         }
@@ -531,7 +1059,7 @@ public class MainActivity extends AppCompatActivity {
         Uri apkUri = null;
         try {
             Uri fileUri = manager.getUriForDownloadedFile(id);
-            if (fileUri != null && "file".equalsIgnoreCase(fileUri.getScheme())) {
+            if (fileUri != null && fileUri.getPath() != null) {
                 File file = new File(fileUri.getPath());
                 apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
             }
@@ -584,15 +1112,6 @@ public class MainActivity extends AppCompatActivity {
         catch (Exception e) { return fallback; }
     }
 
-    private ArrayList<String> toList(JSONArray array) {
-        ArrayList<String> result = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            String value = array.optString(i).trim();
-            if (!value.isEmpty() && !containsIgnoreCase(result, value)) result.add(value);
-        }
-        return result;
-    }
-
     private String readAll(InputStream stream) throws Exception {
         StringBuilder text = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
@@ -603,14 +1122,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private int compareVersions(String first, String second) {
-        String[] left = first.trim().replaceFirst("^[vV]", "").split("[^0-9]+");
-        String[] right = second.trim().replaceFirst("^[vV]", "").split("[^0-9]+");
-        for (int i = 0; i < Math.max(left.length, right.length); i++) {
-            long a = i < left.length ? parseVersionPart(left[i]) : 0;
-            long b = i < right.length ? parseVersionPart(right[i]) : 0;
-            if (a != b) return Long.compare(a, b);
-        }
-        return 0;
+        return UpdateChecker.compareVersions(first, second);
     }
 
     private long parseVersionPart(String value) {
@@ -622,18 +1134,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void persistQueue() {
-        getPreferences(0).edit().putString(QUEUE_KEY, savedPayments.toString()).apply();
+        getPreferences(0).edit().putString(QUEUE_KEY, pendingEntries.toString()).apply();
     }
 
     private void refreshQueueSummary() {
         if (syncStatusCard != null) {
             TextView title = syncStatusCard.findViewById(R.id.syncStatusTitle);
             TextView summary = syncStatusCard.findViewById(R.id.syncStatusSummary);
-            if (title != null) title.setText(isOnline() ? "Google Sheets Connected" : "Offline Mode");
-            if (summary != null) summary.setText("Saved payment records: " + savedPayments.length());
+            if (title != null) title.setText(isOnline() ? "Sheets Connected" : "Offline Mode");
+            if (summary != null) summary.setText("Pending payments to send: " + pendingEntries.length());
         }
         if (syncButton != null) {
-            syncButton.setText(savedPayments.length() == 0 ? "Refresh Sheets Data" : "View / Export " + savedPayments.length() + " Saved Record(s)");
+            syncButton.setText(pendingEntries.length() == 0 ? "Sync with Google Sheets" : "Sync " + pendingEntries.length() + " Pending Payment(s)");
         }
     }
 
@@ -647,14 +1159,16 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSettings() {
         final String[] options = {"Light appearance", "Dark appearance", "AMOLED appearance", "Check for update"};
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Settings")
-                .setItems(options, (dialog, which) -> {
+                .setItems(options, (d, which) -> {
                     if (which == 3) checkForUpdate();
                     else applyAppearance(which == 0 ? "light" : which == 1 ? "dark" : "amoled");
                 })
                 .setNegativeButton("Close", null)
-                .show();
+                .create();
+        dialog.setOnShowListener(d -> styleDialog(dialog, true));
+        dialog.show();
     }
 
     private void applyAppearance(String mode) {
@@ -664,13 +1178,15 @@ public class MainActivity extends AppCompatActivity {
         int background = light ? Color.rgb(246, 246, 248) : "amoled".equals(mode) ? Color.BLACK : Color.rgb(18, 19, 22);
         int card = light ? Color.WHITE : "amoled".equals(mode) ? Color.rgb(12, 12, 12) : Color.rgb(31, 32, 36);
         int foreground = light ? Color.rgb(22, 24, 28) : Color.WHITE;
+        int secondary = light ? Color.rgb(110, 114, 120) : Color.rgb(180, 184, 190);
+
         if (pageRoot != null) {
             pageRoot.setBackgroundColor(background);
             MaterialCardView paymentCard = findViewById(R.id.paymentCard);
-            MaterialCardView installationCard = findViewById(R.id.installationCard);
+            MaterialCardView syncCard = findViewById(R.id.syncStatusCard);
             if (paymentCard != null) paymentCard.setCardBackgroundColor(card);
-            if (installationCard != null) installationCard.setCardBackgroundColor(card);
-            setTextColors(pageRoot, foreground);
+            if (syncCard != null) syncCard.setCardBackgroundColor(card);
+            setTextColors(pageRoot, foreground, secondary);
             saveButton.setTextColor(Color.WHITE);
             getWindow().setStatusBarColor(background);
             getWindow().setNavigationBarColor(background);
@@ -678,21 +1194,32 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void setTextColors(View view, int color) {
+    private void setTextColors(View view, int fg, int secondary) {
         if (view instanceof EditText) {
-            ((EditText) view).setTextColor(color);
-            ((EditText) view).setHintTextColor(color == Color.WHITE ? Color.LTGRAY : Color.GRAY);
+            ((EditText) view).setTextColor(fg);
+            ((EditText) view).setHintTextColor(secondary);
             return;
         }
-        if (view instanceof TextView && view != messageStatus) ((TextView) view).setTextColor(color);
+        if (view instanceof TextView && view != messageStatus) {
+            ((TextView) view).setTextColor(fg);
+            return;
+        }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) setTextColors(group.getChildAt(i), color);
+            for (int i = 0; i < group.getChildCount(); i++) {
+                setTextColors(group.getChildAt(i), fg, secondary);
+            }
         }
     }
 
     @Override protected void onDestroy() {
         try { unregisterReceiver(downloadReceiver); } catch (Exception ignored) { }
+        if (networkCallback != null && Build.VERSION.SDK_INT >= 24) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {}
+        }
         worker.shutdown();
         super.onDestroy();
     }
