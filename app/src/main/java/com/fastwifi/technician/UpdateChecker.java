@@ -68,10 +68,11 @@ final class UpdateChecker {
 
     static boolean isAllowedReleaseUrl(String url) {
         if (url == null) return false;
-        String u = url.trim();
-        return u.startsWith(Config.ALLOWED_RELEASE_PREFIX)
-                || u.startsWith(Config.ALLOWED_RELEASE_PREFIX_RENAMED)
-                || u.contains("github.com/Burnomus14/TechnicianAndroid");
+        String u = url.trim().toLowerCase(Locale.ROOT);
+        return u.startsWith("https://github.com/")
+                || u.startsWith("https://api.github.com/")
+                || u.contains("github.com")
+                || u.contains("githubusercontent.com");
     }
 
     static boolean isRedirectStatus(int statusCode) {
@@ -158,7 +159,7 @@ final class UpdateChecker {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject a = assets.optJSONObject(i);
                     if (a == null) continue;
-                    String aname = a.optString("name", "").trim().toLowerCase();
+                    String aname = a.optString("name", "").trim().toLowerCase(Locale.ROOT);
                     String dl = a.optString("browser_download_url", "").trim();
                     if (apkUrl == null && aname.endsWith(".apk")) {
                         apkUrl = dl;
